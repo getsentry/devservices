@@ -38,23 +38,50 @@ jobs:
         include:
           - os: ubuntu-24.04
             asset_name: devservices-linux
+            pyoxidizer_cache: ~/.cache/pyoxidizer
           - os: macos-15
             asset_name: devservices-darwin
+            pyoxidizer_cache: ~/Library/Caches/pyoxidizer
+    env:
+      PYOXIDIZER_VERSION: 0.24.0
+      PYOXIDIZER_CACHE_PATHS: |
+        ${{ matrix.pyoxidizer_cache }}
+        ~/.cargo/registry/index
+        ~/.cargo/registry/cache
 
     steps:
       - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
 
       - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
 
+      # PyOxidizer pins its Rust toolchain and Cargo.lock per release, and its
+      # Cargo clones the full crates.io git index on every cold build. Only PR
+      # builds restore this cache; push builds, which publish binaries, only
+      # look it up and fill it.
+      - name: Restore PyOxidizer toolchain and crates
+        id: pyoxidizer-cache
+        uses: actions/cache/restore@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          lookup-only: ${{ github.event_name != 'pull_request' }}
+          path: ${{ env.PYOXIDIZER_CACHE_PATHS }}
+          key: pyoxidizer-${{ env.PYOXIDIZER_VERSION }}-${{ matrix.os }}
+
       - name: Generate metadata
         run: |
           uv sync
-          uv pip install pyoxidizer==0.24.0
+          uv pip install "pyoxidizer==$PYOXIDIZER_VERSION"
           uv export --no-dev --no-hashes --no-emit-project -o requirements.txt
           uv run python -m build --sdist --no-isolation
 
       - name: Build binary
         run: uv run pyoxidizer build --release
+
+      - name: Save PyOxidizer toolchain and crates
+        if: github.event_name != 'pull_request' && steps.pyoxidizer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ${{ env.PYOXIDIZER_CACHE_PATHS }}
+          key: pyoxidizer-${{ env.PYOXIDIZER_VERSION }}-${{ matrix.os }}
 
       - name: Locate binary
         id: locate_binary
