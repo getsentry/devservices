@@ -6,7 +6,7 @@ Python CLI that manages Docker Compose and supervisor dependencies for Sentry se
 
 - Set up: `direnv allow`. [.envrc](.envrc) runs `uv sync` and installs the prek hooks.
 - Test: `pytest -n4`. Tests marked `integration` call real GitHub.
-- Lint, format, and type check: `prek run --all-files` (ruff, mypy, shellcheck).
+- Lint, format, type check, and audit workflows: `prek run --all-files` (ruff, mypy, shellcheck, workflow schemas, zizmor).
 
 ## Invariants
 

@@ -10,9 +10,8 @@ on:
         description: Force a release even when there are release-blockers (optional)
         required: false
 
-permissions:
-  contents: write
-  pull-requests: write
+# Craft uses the release bot token, not GITHUB_TOKEN.
+permissions: {}
 
 jobs:
   release:
@@ -21,13 +20,20 @@ jobs:
     steps:
       - name: Get auth token
         id: token
-        uses: actions/create-github-app-token@5d869da34e18e7287c1daad50e0b8ea0f506ce69 # v1.11.0
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
           app-id: ${{ vars.SENTRY_RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.SENTRY_RELEASE_BOT_PRIVATE_KEY }}
+          # Craft pushes the release branch, reads release-blocker issues, reads
+          # PRs for the changelog, and opens the publish request issue.
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: read
       - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
         with:
           token: ${{ steps.token.outputs.token }}
+          # Craft pushes the release branch with git.
+          persist-credentials: true
           fetch-depth: 0
       - name: Prepare release
         uses: getsentry/craft@2e29b0819113d334c15da3d8cac2138cb9dc111a # 3.9.0
