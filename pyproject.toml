@@ -36,7 +36,8 @@ dev = [
 devservices = "devservices.main:main"
 
 [tool.setuptools.packages]
-find = {}
+# devenv/ is the devenv compatibility directory, not part of the package.
+find = {exclude = ["devenv"]}
 
 [tool.pytest.ini_options]
 markers = [

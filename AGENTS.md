@@ -4,13 +4,15 @@ Python CLI that manages Docker Compose and supervisor dependencies for Sentry se
 
 ## Commands
 
-- Set up: `direnv allow`. [.envrc](.envrc) runs `uv sync` and installs the prek hooks.
-- Test: `pytest -n4`. Tests marked `integration` call real GitHub.
-- Lint, format, and type check: `prek run --all-files` (ruff, mypy, shellcheck).
+Set up with `devenv sync`, or `mise run setup` where mise is installed. It runs `uv sync` and installs the prek hooks. [mise.toml](mise.toml) pins uv. Without `mise activate`, prefix these commands with `mise exec --`.
+
+- Test: `uv run pytest -n4`. Tests marked `integration` call real GitHub.
+- Lint, format, and type check: `uv run prek run --all-files` (ruff, mypy, shellcheck).
 
 ## Invariants
 
 - `scripts/bump-version.sh` rewrites the version in `pyproject.toml` and the `devservices==<version>` line in [README.md](README.md). Keep that README line.
+- `devenv/` is a copy of [getsentry/devenv `examples/mise/devenv/`](https://github.com/getsentry/devenv/tree/main/examples/mise/devenv), so devenv 1.40.0 and older also run `mise run setup`. Do not edit it. `pyproject.toml` excludes it from the package, because sentry-devenv installs its own `devenv/sync.py`.
 
 ## Where things live
 
