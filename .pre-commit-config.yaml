@@ -18,6 +18,12 @@ repos:
         types: [python]
         # mypy does not support parallel processes that share one cache.
         require_serial: true
+      - id: ty
+        name: ty
+        entry: .venv/bin/ty check
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: shellcheck
         name: shellcheck
         entry: .venv/bin/shellcheck

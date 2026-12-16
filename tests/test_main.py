@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,7 @@ def run_devservices(tmp_path: Path, *argv: str) -> CliRun:
             "PYTHONPATH": os.pathsep.join(sys.path),
         },
         capture_output=True,
+        check=False,
         text=True,
     )
     calls = tool_log.read_text().splitlines() if tool_log.exists() else []
@@ -274,3 +276,41 @@ def test_sentry_sdk_2_options() -> None:
         {"sentry_logs_level": logging.DEBUG, "capture_sentry_logs": True},
         {},
     )
+
+
+INTERRUPTIBLE_MAIN = """
+import sys
+import threading
+
+import devservices.commands.list_services
+
+def blocked(args):
+    print("ready", flush=True)
+    threading.Event().wait()
+
+devservices.commands.list_services.list_services = blocked
+sys.argv = ["devservices", "list-services"]
+
+from devservices.main import main
+
+main()
+"""
+
+
+def test_keyboard_interrupt_dies_by_sigint(tmp_path: Path) -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", INTERRUPTIBLE_MAIN],
+        cwd=tmp_path,
+        env={**os.environ, "DEVSERVICES_DISABLE_SENTRY": "1", "HOME": str(tmp_path)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None
+    assert child.stdout.readline() == "ready\n"
+
+    child.send_signal(signal.SIGINT)
+    _, stderr = child.communicate(timeout=30)
+
+    assert child.returncode == -signal.SIGINT
+    assert stderr == "Interrupted\n"

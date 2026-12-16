@@ -98,6 +98,7 @@ def _get_token() -> str | None:
             result = subprocess.run(
                 ["gh", "auth", "token"],
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=5,
             )

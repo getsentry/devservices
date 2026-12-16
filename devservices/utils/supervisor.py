@@ -103,24 +103,7 @@ class ProcessInfo(TypedDict):
     group: str
 
 
-class SupervisorProgramConfig(TypedDict, total=False):
-    """Supervisor program configuration."""
-
-    command: str
-    autostart: str | bool
-    autorestart: str | bool
-    directory: str
-    environment: str
-    user: str
-    priority: str | int
-    startsecs: str | int
-    startretries: str | int
-    stdout_logfile: str
-    stderr_logfile: str
-    redirect_stderr: str | bool
-
-
-ProgramData = dict[str, SupervisorProgramConfig]
+type ProgramData = dict[str, dict[str, object]]
 
 
 # Default values for supervisor program configuration
@@ -128,6 +111,28 @@ SUPERVISOR_PROGRAM_DEFAULTS = {
     "autostart": "false",
     "autorestart": "true",
 }
+
+
+def _decode_programs_data(raw: object, config_path: str) -> ProgramData:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise SupervisorConfigError(f"x-programs in {config_path} must be a mapping")
+    programs_data: ProgramData = {}
+    for program_name, program_config in raw.items():
+        if not isinstance(program_name, str) or not isinstance(program_config, dict):
+            raise SupervisorConfigError(
+                f"Program {program_name!r} in {config_path} must be a mapping of supervisor options"
+            )
+        options: dict[str, object] = {}
+        for option, value in program_config.items():
+            if not isinstance(option, str):
+                raise SupervisorConfigError(
+                    f"Program {program_name!r} in {config_path} must be a mapping of supervisor options"
+                )
+            options[option] = value
+        programs_data[program_name] = options
+    return programs_data
 
 
 class SupervisorManager:
@@ -150,7 +155,9 @@ class SupervisorManager:
         if config is None:
             raise SupervisorConfigError(f"Config file {service_config_path} is empty")
 
-        programs_data: ProgramData = config.get("x-programs", {})
+        programs_data = _decode_programs_data(
+            config.get("x-programs"), service_config_path
+        )
 
         self.has_programs = len(programs_data.keys()) > 0
 
@@ -427,27 +434,37 @@ class SupervisorManager:
 
             name = process_info.get("name", "")
             state = process_info.get("state", SupervisorProcessState.UNKNOWN)
-            state_name = SupervisorProcessState(state).name
             description = process_info.get("description", "")
             pid = process_info.get("pid", 0)
             group = process_info.get("group", "")
-
-            # Calculate uptime for running processes
             start_time = process_info.get("start", 0)
             now = process_info.get("now", 0)
+            stop_time = process_info.get("stop", 0)
+            if not (
+                isinstance(name, str)
+                and isinstance(state, int)
+                and isinstance(description, str)
+                and isinstance(pid, int)
+                and isinstance(group, str)
+                and isinstance(start_time, int)
+                and isinstance(now, int)
+                and isinstance(stop_time, int)
+            ):
+                continue
+
+            # Calculate uptime for running processes
             uptime = max(0, now - start_time) if start_time > 0 and now > 0 else 0
 
-            program_status: ProcessInfo = {
+            processes_status[name] = {
                 "name": name,
                 "state": state,
-                "state_name": state_name,
+                "state_name": SupervisorProcessState(state).name,
                 "description": description,
                 "pid": pid,
                 "uptime": uptime,
                 "start_time": start_time,
-                "stop_time": process_info.get("stop", 0),
+                "stop_time": stop_time,
                 "group": group,
             }
-            processes_status[name] = program_status
 
         return processes_status

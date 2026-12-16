@@ -108,6 +108,37 @@ def test_init_with_empty_config_file(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("programs", "message"),
+    [
+        (["test_program"], "x-programs in .* must be a mapping"),
+        ({"test_program": None}, "Program 'test_program' in .* must be a mapping"),
+        ({"test_program": ["python test_program.py"]}, "Program 'test_program'"),
+    ],
+)
+def test_init_rejects_malformed_programs(
+    tmp_path: Path, programs: object, message: str
+) -> None:
+    create_config_file(tmp_path, {"x-programs": programs})
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+
+    with pytest.raises(SupervisorConfigError, match=message):
+        SupervisorManager(
+            service_name="test-service", service_config_path=str(service_config_path)
+        )
+
+
+def test_init_with_null_programs(tmp_path: Path) -> None:
+    create_config_file(tmp_path, {"x-programs": None})
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+
+    manager = SupervisorManager(
+        service_name="test-service", service_config_path=str(service_config_path)
+    )
+
+    assert manager.has_programs is False
+
+
 def test_supervisor_program_defaults(tmp_path: Path) -> None:
     service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
     service_config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -648,6 +679,39 @@ def test_get_all_process_info_success(
 
     for expected, actual in zip(expected_results, result):
         assert actual == expected
+
+
+@mock.patch("devservices.utils.supervisor.xmlrpc.client.ServerProxy")
+def test_get_all_process_info_skips_malformed_entries(
+    mock_rpc_client: mock.MagicMock, supervisor_manager: SupervisorManager
+) -> None:
+    mock_rpc_client.return_value.supervisor.getAllProcessInfo.return_value = [
+        "not a dict",
+        {"name": "bad-pid", "state": SupervisorProcessState.RUNNING, "pid": "1234"},
+        {
+            "name": "program1",
+            "state": SupervisorProcessState.RUNNING,
+            "pid": 1234,
+            "start": 1000,
+            "now": 1100,
+        },
+    ]
+
+    result = supervisor_manager.get_all_process_info()
+
+    assert result == {
+        "program1": {
+            "name": "program1",
+            "state": SupervisorProcessState.RUNNING,
+            "state_name": "RUNNING",
+            "description": "",
+            "pid": 1234,
+            "uptime": 100,
+            "start_time": 1000,
+            "stop_time": 0,
+            "group": "",
+        }
+    }
 
 
 @mock.patch("devservices.utils.supervisor.xmlrpc.client.ServerProxy")

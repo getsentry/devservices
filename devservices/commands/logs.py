@@ -184,7 +184,7 @@ def _print_health_logs(
                     cmd.project_name, cmd.config_path, cmd.services
                 )
             ]
-        except Exception:
+        except (DockerComposeError, OSError, ValueError, KeyError):
             continue
 
     if not container_names:

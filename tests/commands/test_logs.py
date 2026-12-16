@@ -750,12 +750,24 @@ def test_print_health_logs_no_healthcheck(
     assert "health check log" not in out
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        DockerComposeError(
+            command="docker compose ps", returncode=1, stdout="", stderr=""
+        ),
+        FileNotFoundError("docker"),
+        ValueError("Expecting value"),
+        KeyError("name"),
+    ],
+)
 @mock.patch("devservices.commands.logs.get_container_names_for_project")
 def test_print_health_logs_inspect_exception_ignored(
     mock_get_container_names: mock.Mock,
     capsys: pytest.CaptureFixture[str],
+    error: Exception,
 ) -> None:
-    mock_get_container_names.side_effect = Exception("docker error")
+    mock_get_container_names.side_effect = error
     console = Console()
     _print_health_logs(console, [DockerComposeCommand([], "proj", "/path", ["redis"])])
     assert capsys.readouterr().out == ""

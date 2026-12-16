@@ -109,13 +109,6 @@ class Status:
         exc_type: type[BaseException] | None,
         exc_inst: BaseException | None,
         exc_tb: TracebackType | None,
-    ) -> bool:
+    ) -> None:
         self._exception_occurred = exc_type is not None
         self.stop()
-        if exc_type:
-            if exc_type in (KeyboardInterrupt,):
-                # Don't print anything if the user interrupts the process
-                return True
-            else:
-                return False
-        return False

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -14,7 +13,6 @@ from devservices.constants import DependencyType
 from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ConfigValidationError
-from devservices.utils.supervisor import ProgramData
 from testing.utils import create_config_file
 
 
@@ -614,6 +612,6 @@ def test_load_supervisor_programs_from_programs_data_with_x_programs(
     config_path = tmp_path / "devservices" / "config.yml"
 
     programs = load_supervisor_programs_from_programs_data(
-        str(config_path), "example-service", cast(ProgramData, config["x-programs"])
+        str(config_path), "example-service", config["x-programs"]
     )
     assert programs == {"example-program"}

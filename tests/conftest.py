@@ -66,7 +66,9 @@ def _block_user_dir_writes(event: str, args: tuple[object, ...]) -> None:
     else:
         return
     for path in paths:
-        if not isinstance(path, (str, bytes, os.PathLike)):
+        if isinstance(path, os.PathLike):
+            path = path.__fspath__()
+        if not isinstance(path, (str, bytes)):
             continue
         absolute = os.path.abspath(os.fsdecode(path))
         if _split_user_path(absolute) is not None:
