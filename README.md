@@ -29,10 +29,10 @@ If you omit `<service-name>`, `devservices` uses the `devservices/config.yml` fi
 
 - `devservices up <service-name>`: Bring up a service and its dependencies. Use `--mode <mode>` to pick a mode other than `default`. Use `--offline` to use cached dependencies and images.
 - `devservices down <service-name>`: Bring down a service and its dependencies.
-- `devservices status <service-name>`: Show the status and ports of a running service and its dependencies.
+- `devservices status <service-name>`: Show the status, containers, and ports of a running service and its dependencies. Use `--json` for [JSON output](#json-output).
 - `devservices logs <service-name>`: Show logs for a running service.
-- `devservices list-services` (alias `ls`): List running services. Use `--all` to include stopped services that devservices has recorded.
-- `devservices list-dependencies <service-name>`: List a service's dependencies.
+- `devservices list-services` (alias `ls`): List running services. Use `--all` to include stopped services that devservices has recorded. Use `--json` for [JSON output](#json-output).
+- `devservices list-dependencies <service-name>`: List a service's dependencies. Use `--json` for [JSON output](#json-output).
 - `devservices toggle <service-name> [local|containerized]`: Switch a service's runtime between containerized and local.
 - `devservices serve`: Run the `devserver` program from the current directory's `x-programs` block. Arguments after `serve` go to the devserver.
 - `devservices foreground <program-name>`: Stop a background program and run it in the foreground for interactive debugging.
@@ -41,6 +41,95 @@ If you omit `<service-name>`, `devservices` uses the `devservices/config.yml` fi
 - `devservices update`: Check for a newer devservices and print the command that upgrades it.
 
 The global `-c <path>` flag (`--config`) loads a config file from another path. You cannot combine `-c` with a service name.
+
+## JSON output
+
+`status`, `list-services` (`ls`), and `list-dependencies` accept `--json`. With `--json`, the command prints one JSON document to stdout and nothing else. Messages, warnings, and errors go to stderr. Exit codes do not change: a command that fails exits 1 and prints nothing to stdout. `logs` prints text only.
+
+Every key in a document is always present. A value that devservices does not know is `null`.
+
+### `devservices status --json`
+
+The document is the status tree of the service. Each node has a `type`:
+
+- `service`: `runtime` is `local` or `containerized`. `status` is `started`, `starting`, or `stopped`, or `null` for a containerized dependency, which devservices does not start standalone. `dependencies` lists the child nodes. It is `null` when the service is not running standalone (`status` is `stopped`, and the command exits 0), and for a local dependency that is starting, stopped, or has a config that devservices cannot load.
+- `container`: a Docker Compose service. `container_name`, `status`, `health`, and `running_for` come from `docker compose ps`. When `docker compose ps` does not list the service, they are `null` and `ports` is empty.
+- `process`: a supervisor program. `status` is the supervisor state in lowercase. `pid` is `null` when the program has no process. When supervisor does not know the program, `status`, `pid`, and `uptime_seconds` are `null`.
+
+```json
+{
+  "name": "example-service",
+  "type": "service",
+  "runtime": "local",
+  "status": "started",
+  "dependencies": [
+    {
+      "name": "example-dependency-1",
+      "type": "container",
+      "container_name": "example-service-example-dependency-1-1",
+      "status": "running",
+      "health": "healthy",
+      "running_for": "2 hours ago",
+      "ports": [
+        {
+          "host_ip": "127.0.0.1",
+          "host_port": 1234,
+          "container_port": 1234,
+          "protocol": "tcp"
+        }
+      ]
+    },
+    {
+      "name": "example-worker",
+      "type": "process",
+      "status": "running",
+      "pid": 12345,
+      "uptime_seconds": 3600
+    },
+    {
+      "name": "example-remote-dependency",
+      "type": "service",
+      "runtime": "containerized",
+      "status": null,
+      "dependencies": []
+    }
+  ]
+}
+```
+
+### `devservices list-services --json`
+
+`services` lists the same services as the text output: running services, or every known service with `--all`. `status` is `started`, `starting`, or `stopped`. `modes` lists the active modes and is empty for a stopped service. `repo_path` is `null` for a running service whose repository devservices does not know.
+
+```json
+{
+  "services": [
+    {
+      "name": "example-service",
+      "status": "started",
+      "modes": ["default"],
+      "repo_path": "/path/to/example-service"
+    }
+  ]
+}
+```
+
+### `devservices list-dependencies --json`
+
+`dependencies` lists every dependency in the service's config, in config order. `type` is `service` for a remote dependency, `compose` for a Docker Compose service, or `supervisor` for a program in `x-programs`.
+
+```json
+{
+  "service": "example-service",
+  "dependencies": [
+    {
+      "name": "example-dependency-1",
+      "type": "compose",
+      "description": "Example dependency defined in the config file"
+    }
+  ]
+}
+```
 
 ## Environment variables
 

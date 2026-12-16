@@ -42,6 +42,8 @@ from devservices.exceptions import GitError
 from devservices.utils.console import Console
 from devservices.utils.docker_compose import check_docker_compose_version
 from devservices.utils.git import get_git_version
+from devservices.utils.json_output import json_mode
+from devservices.utils.json_output import json_requested
 
 sentry_environment = (
     "development" if os.environ.get("IS_DEV", default="0") == "1" else "production"
@@ -173,19 +175,22 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    output_json = json_requested(args)
+
     if args.command in DOCKER_COMMANDS:
-        try:
-            check_docker_compose_version()
-        except DockerDaemonNotRunningError as e:
-            capture_exception(e, level="info")
-            console.failure(str(e))
-            exit(1)
-        except DockerComposeInstallationError as e:
-            capture_exception(e, level="info")
-            console.failure(
-                "Failed to ensure docker compose is installed and up-to-date"
-            )
-            exit(1)
+        with json_mode(output_json):
+            try:
+                check_docker_compose_version()
+            except DockerDaemonNotRunningError as e:
+                capture_exception(e, level="info")
+                console.failure(str(e))
+                exit(1)
+            except DockerComposeInstallationError as e:
+                capture_exception(e, level="info")
+                console.failure(
+                    "Failed to ensure docker compose is installed and up-to-date"
+                )
+                exit(1)
 
     if "debug" in args and args.debug:
         logger = logging.getLogger(LOGGER_NAME)
@@ -198,9 +203,10 @@ def main() -> None:
                 args.func(args)
             except DependencyCycleError as e:
                 capture_exception(e, level="info")
-                console.failure(
-                    f"{e}. Remove one of these dependencies from its devservices config."
-                )
+                with json_mode(output_json):
+                    console.failure(
+                        f"{e}. Remove one of these dependencies from its devservices config."
+                    )
                 exc = SystemExit(1)
             except BaseException as e:
                 exc = e

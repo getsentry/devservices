@@ -7,8 +7,9 @@ import subprocess
 from argparse import ArgumentParser
 from argparse import Namespace
 from argparse import _SubParsersAction
-from collections import namedtuple
 from datetime import timedelta
+from typing import Literal
+from typing import TextIO
 from typing import TypedDict
 
 from sentry_sdk import capture_exception
@@ -34,19 +35,21 @@ from devservices.utils.dependencies import construct_dependency_graph
 from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.docker_compose import get_docker_compose_commands_to_run
 from devservices.utils.docker_compose import run_cmd
+from devservices.utils.json_output import add_json_argument
+from devservices.utils.json_output import json_command
+from devservices.utils.json_output import json_requested
+from devservices.utils.json_output import write_json
 from devservices.utils.services import Service
 from devservices.utils.services import find_matching_service
 from devservices.utils.services import get_active_service_names
 from devservices.utils.state import ServiceRuntime
+from devservices.utils.state import ServiceState
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from devservices.utils.supervisor import ProcessInfo
 from devservices.utils.supervisor import SupervisorManager
 
 BASE_INDENTATION = "  "
-
-
-ServiceStatus = namedtuple("ServiceStatus", ["name", "formatted_output"])
 
 
 class ServiceStatusOutput(TypedDict):
@@ -65,6 +68,52 @@ class Ports(TypedDict):
     Protocol: str
 
 
+class PortMapping(TypedDict):
+    host_ip: str
+    host_port: int
+    container_port: int
+    protocol: str
+
+
+class ContainerStatus(TypedDict):
+    """A Docker Compose service. status is None when docker compose ps does not list it."""
+
+    name: str
+    type: Literal["container"]
+    container_name: str | None
+    status: str | None
+    health: str | None
+    running_for: str | None
+    ports: list[PortMapping]
+
+
+class ProcessStatus(TypedDict):
+    """A supervisor program. status is None when supervisor does not know the program."""
+
+    name: str
+    type: Literal["process"]
+    status: str | None
+    pid: int | None
+    uptime_seconds: int | None
+
+
+class ServiceStatus(TypedDict):
+    """A devservices service.
+
+    status is None for a containerized dependency, which devservices does not
+    start standalone. dependencies is None when the status does not cover them.
+    """
+
+    name: str
+    type: Literal["service"]
+    runtime: ServiceRuntime
+    status: ServiceState | None
+    dependencies: list[DependencyStatus] | None
+
+
+DependencyStatus = ServiceStatus | ContainerStatus | ProcessStatus
+
+
 def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     parser = subparsers.add_parser("status", help="View status of a service")
     parser.add_argument(
@@ -73,10 +122,12 @@ def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         nargs="?",
         default=None,
     )
+    add_json_argument(parser)
     parser.set_defaults(func=status)
 
 
-def status(args: Namespace) -> None:
+@json_command
+def status(args: Namespace, stdout: TextIO) -> None:
     """Get the status of a specified service."""
     console = Console()
     service_name = args.service_name
@@ -101,6 +152,17 @@ def status(args: Namespace) -> None:
     active_services = get_active_service_names()
     if service.name not in active_services:
         console.warning(f"Status unavailable. {service.name} is not running standalone")
+        if json_requested(args):
+            write_json(
+                stdout,
+                ServiceStatus(
+                    name=service.name,
+                    type="service",
+                    runtime=ServiceRuntime.LOCAL,
+                    status=ServiceState.STOPPED,
+                    dependencies=None,
+                ),
+            )
         return  # Since exit(0) is captured as an internal_error by sentry
 
     config_file_path = os.path.join(
@@ -117,7 +179,7 @@ def status(args: Namespace) -> None:
         exit(1)
 
     try:
-        status_tree = get_status_for_service(service, process_statuses)
+        service_status = get_status_for_service(service, process_statuses)
     except DependencyError as de:
         capture_exception(de)
         console.failure(
@@ -128,12 +190,16 @@ def status(args: Namespace) -> None:
         capture_exception(dce)
         console.failure(f"Failed to get status for {service.name}: {dce.stderr}")
         exit(1)
-    console.info(status_tree)
+
+    if json_requested(args):
+        write_json(stdout, service_status)
+    else:
+        console.info(render_status(service_status))
 
 
 def get_status_for_service(
     service: Service, process_statuses: dict[str, ProcessInfo]
-) -> str:
+) -> ServiceStatus:
     state = State()
 
     modes = service.config.modes
@@ -159,13 +225,19 @@ def get_status_for_service(
     )
 
     docker_compose_service_to_status = parse_docker_compose_status(status_json_results)
-    status_tree = generate_service_status_tree(
+    service_state = (
+        ServiceState.STARTING
+        if service.name in state.get_service_entries(StateTables.STARTING_SERVICES)
+        else ServiceState.STARTED
+    )
+    return build_service_status(
         service.name,
         process_statuses,
         dependency_graph,
         docker_compose_service_to_status,
+        runtime=ServiceRuntime.LOCAL,
+        status=service_state,
     )
-    return status_tree
 
 
 def get_status_json_results(
@@ -208,100 +280,85 @@ def get_status_json_results(
     return cmd_outputs
 
 
-def generate_service_status_tree(
+def build_service_status(
     service_name: str,
     process_statuses: dict[str, ProcessInfo],
     dependency_graph: DependencyGraph,
     docker_compose_service_to_status: dict[str, ServiceStatusOutput],
-    indentation: str = "",
-) -> str:
-    output = []
+    runtime: ServiceRuntime,
+    status: ServiceState | None,
+) -> ServiceStatus:
     state = State()
     services_with_local_runtime = state.get_services_by_runtime(ServiceRuntime.LOCAL)
 
-    dependencies = dependency_graph.graph[
-        DependencyNode(name=service_name, dependency_type=DependencyType.SERVICE)
-    ]
-
-    # Using indentation == "" to check if the service is the root service (hacky, but works) since the root service may not be in the services_with_local_runtime set
-    runtime = (
-        "local"
-        if service_name in services_with_local_runtime or indentation == ""
-        else "containerized"
-    )
-
-    output = [
-        f"{indentation}{Color.BOLD}{service_name}{Color.RESET}:",
-        f"{indentation}{BASE_INDENTATION}Type: service",
-        f"{indentation}{BASE_INDENTATION}Runtime: {runtime}",
-    ]
-
+    dependency_statuses: list[DependencyStatus] = []
     for dependency in sorted(
-        dependencies, key=lambda d: (d.dependency_type.value, d.name)
+        dependency_graph.graph[
+            DependencyNode(name=service_name, dependency_type=DependencyType.SERVICE)
+        ],
+        key=lambda d: (d.dependency_type.value, d.name),
     ):
         if dependency.name in services_with_local_runtime:
-            output.append(
-                process_service_with_local_runtime(
-                    dependency,
-                    indentation + BASE_INDENTATION,
+            dependency_statuses.append(build_local_service_status(dependency))
+        elif len(dependency_graph.graph[dependency]) > 0:
+            dependency_statuses.append(
+                build_service_status(
+                    dependency.name,
+                    process_statuses,
+                    dependency_graph,
+                    docker_compose_service_to_status,
+                    runtime=ServiceRuntime.CONTAINERIZED,
+                    status=None,
                 )
             )
         else:
-            output.append(
-                process_service_with_containerized_runtime(
-                    dependency,
-                    process_statuses,
-                    docker_compose_service_to_status,
-                    indentation + BASE_INDENTATION,
-                    dependency_graph,
+            dependency_statuses.append(
+                build_dependency_status(
+                    dependency, process_statuses, docker_compose_service_to_status
                 )
             )
-    return "\n".join(output)
+
+    return ServiceStatus(
+        name=service_name,
+        type="service",
+        runtime=runtime,
+        status=status,
+        dependencies=dependency_statuses,
+    )
 
 
-def process_service_with_local_runtime(
-    dependency: DependencyNode,
-    indentation: str,
-) -> str:
-    output = []
+def build_local_service_status(dependency: DependencyNode) -> ServiceStatus:
+    """Status of a dependency that runs locally, which devservices starts standalone."""
     state = State()
     starting_services = set(state.get_service_entries(StateTables.STARTING_SERVICES))
     started_services = set(state.get_service_entries(StateTables.STARTED_SERVICES))
 
     if dependency.name in started_services:
-        return handle_started_service(dependency, indentation)
-    elif dependency.name in starting_services:
-        output.append(f"{indentation}{Color.BOLD}{dependency.name}{Color.RESET}:")
-        output.append(f"{indentation}{BASE_INDENTATION}Type: service")
-        output.append(f"{indentation}{BASE_INDENTATION}Status: starting")
-        output.append(f"{indentation}{BASE_INDENTATION}Runtime: local")
-    else:
-        output.append(f"{indentation}{Color.BOLD}{dependency.name}{Color.RESET}:")
-        output.append(f"{indentation}{BASE_INDENTATION}Type: service")
-        output.append(f"{indentation}{BASE_INDENTATION}Status: N/A")
-        output.append(f"{indentation}{BASE_INDENTATION}Runtime: local")
-    return "\n".join(output)
+        try:
+            service_with_local_runtime = find_matching_service(dependency.name)
+        except (ConfigError, ServiceNotFoundError) as e:
+            capture_exception(e)
+            return _service_status_without_dependencies(
+                dependency.name, ServiceState.STARTED
+            )
+        return get_status_for_service(service_with_local_runtime, {})
+    if dependency.name in starting_services:
+        return _service_status_without_dependencies(
+            dependency.name, ServiceState.STARTING
+        )
+    return _service_status_without_dependencies(dependency.name, ServiceState.STOPPED)
 
 
-def process_service_with_containerized_runtime(
-    dependency: DependencyNode,
-    process_statuses: dict[str, ProcessInfo],
-    docker_compose_service_to_status: dict[str, ServiceStatusOutput],
-    indentation: str,
-    dependency_graph: DependencyGraph,
-) -> str:
-    if len(dependency_graph.graph[dependency]) > 0:
-        return generate_service_status_tree(
-            dependency.name,
-            process_statuses,
-            dependency_graph,
-            docker_compose_service_to_status,
-            indentation,
-        )
-    else:
-        return generate_service_status_details(
-            dependency, process_statuses, docker_compose_service_to_status, indentation
-        )
+def _service_status_without_dependencies(
+    service_name: str, status: ServiceState
+) -> ServiceStatus:
+    return ServiceStatus(
+        name=service_name,
+        type="service",
+        runtime=ServiceRuntime.LOCAL,
+        status=status,
+        dependencies=None,
+    )
 
 
 def parse_docker_compose_status(
@@ -325,66 +382,116 @@ def parse_docker_compose_status(
     return docker_compose_service_to_status
 
 
-def generate_service_status_details(
+def build_dependency_status(
     dependency: DependencyNode,
     process_statuses: dict[str, ProcessInfo],
     docker_compose_service_to_status: dict[str, ServiceStatusOutput],
-    indentation: str,
-) -> str:
-    output = [f"{indentation}{Color.BOLD}{dependency.name}{Color.RESET}:"]
-
+) -> ContainerStatus | ProcessStatus:
     if dependency.dependency_type == DependencyType.SUPERVISOR:
-        return generate_supervisor_status_details(
-            dependency, process_statuses, indentation
-        )
-
-    if dependency.name not in docker_compose_service_to_status:
-        return "\n".join(
-            [
-                *output,
-                (f"{indentation}{BASE_INDENTATION}Type: container"),
-                f"{indentation}{BASE_INDENTATION}Status: N/A",
-            ]
-        )
-
-    service_status = docker_compose_service_to_status[dependency.name]
-    details = [
-        "Type: container",
-        f"Status: {service_status.get('State', 'N/A')}",
-        f"Health: {format_health(service_status.get('Health', 'N/A'))}",
-        f"Container: {service_status.get('Name', 'N/A')}",
-        f"Uptime: {service_status.get('RunningFor', 'N/A')}",
-    ]
-
-    output.extend(f"{indentation}{BASE_INDENTATION}{detail}" for detail in details)
-
-    if service_ports := service_status.get("Publishers", []):
-        output.append(f"{indentation}{BASE_INDENTATION}Ports:")
-        for service_port in service_ports:
-            output.append(
-                f"{indentation}{BASE_INDENTATION}{BASE_INDENTATION}{service_port['URL']}:{service_port['PublishedPort']} -> {service_port['TargetPort']}/{service_port['Protocol']}"
+        process_info = process_statuses.get(dependency.name)
+        if process_info is None:
+            return ProcessStatus(
+                name=dependency.name,
+                type="process",
+                status=None,
+                pid=None,
+                uptime_seconds=None,
             )
-
-    return "\n".join(output)
-
-
-def handle_started_service(dependency: DependencyNode, indentation: str) -> str:
-    try:
-        service_with_local_runtime = find_matching_service(dependency.name)
-    except (ConfigError, ServiceNotFoundError) as e:
-        capture_exception(e)
-        return "\n".join(
-            [
-                f"{indentation}{Color.BOLD}{dependency.name}{Color.RESET}:",
-                f"{indentation}{BASE_INDENTATION}Type: service",
-                f"{indentation}{BASE_INDENTATION}Status: N/A",
-                f"{indentation}{BASE_INDENTATION}Runtime: local",
-            ]
+        return ProcessStatus(
+            name=dependency.name,
+            type="process",
+            status=process_info["state_name"].lower(),
+            pid=process_info["pid"] if process_info["pid"] > 0 else None,
+            uptime_seconds=process_info["uptime"],
         )
-    service_output = get_status_for_service(service_with_local_runtime, {})
-    return "\n".join(
-        [f"{indentation}{line}" for line in service_output.splitlines()],
+
+    service_status = docker_compose_service_to_status.get(dependency.name)
+    if service_status is None:
+        return ContainerStatus(
+            name=dependency.name,
+            type="container",
+            container_name=None,
+            status=None,
+            health=None,
+            running_for=None,
+            ports=[],
+        )
+    return ContainerStatus(
+        name=dependency.name,
+        type="container",
+        container_name=service_status.get("Name"),
+        status=service_status.get("State"),
+        health=service_status.get("Health"),
+        running_for=service_status.get("RunningFor"),
+        ports=[
+            PortMapping(
+                host_ip=port["URL"],
+                host_port=port["PublishedPort"],
+                container_port=port["TargetPort"],
+                protocol=port["Protocol"],
+            )
+            for port in service_status.get("Publishers", [])
+        ],
     )
+
+
+def render_status(node: DependencyStatus, indentation: str = "") -> str:
+    """Render a status tree as the text that `devservices status` prints."""
+    detail_indentation = indentation + BASE_INDENTATION
+    output = [f"{indentation}{Color.BOLD}{node['name']}{Color.RESET}:"]
+    if node["type"] == "service":
+        output.append(f"{detail_indentation}Type: service")
+        if node["dependencies"] is None:
+            status_text = (
+                "starting" if node["status"] == ServiceState.STARTING else "N/A"
+            )
+            output.append(f"{detail_indentation}Status: {status_text}")
+            output.append(f"{detail_indentation}Runtime: {node['runtime']}")
+        else:
+            output.append(f"{detail_indentation}Runtime: {node['runtime']}")
+            output.extend(
+                render_status(dependency, detail_indentation)
+                for dependency in node["dependencies"]
+            )
+    elif node["type"] == "process":
+        output.append(f"{detail_indentation}Type: process")
+        if node["status"] is None:
+            output.append(f"{detail_indentation}Status: N/A (process not found)")
+        else:
+            uptime = (
+                "N/A"
+                if node["uptime_seconds"] is None
+                else format_uptime(node["uptime_seconds"])
+            )
+            output.extend(
+                f"{detail_indentation}{detail}"
+                for detail in [
+                    f"Status: {node['status']}",
+                    f"PID: {node['pid'] if node['pid'] is not None else 'N/A'}",
+                    f"Uptime: {uptime}",
+                ]
+            )
+    else:
+        output.append(f"{detail_indentation}Type: container")
+        if node["status"] is None:
+            output.append(f"{detail_indentation}Status: N/A")
+        else:
+            output.extend(
+                f"{detail_indentation}{detail}"
+                for detail in [
+                    f"Status: {node['status']}",
+                    f"Health: {format_health(node['health'] or 'N/A')}",
+                    f"Container: {node['container_name'] or 'N/A'}",
+                    f"Uptime: {node['running_for'] or 'N/A'}",
+                ]
+            )
+            if node["ports"]:
+                output.append(f"{detail_indentation}Ports:")
+                output.extend(
+                    f"{detail_indentation}{BASE_INDENTATION}{port['host_ip']}:{port['host_port']} -> {port['container_port']}/{port['protocol']}"
+                    for port in node["ports"]
+                )
+    return "\n".join(output)
 
 
 def format_health(health: str) -> str:
@@ -397,39 +504,6 @@ def format_health(health: str) -> str:
         else Color.YELLOW
     )
     return f"{color}{health}{Color.RESET}"
-
-
-def generate_supervisor_status_details(
-    dependency: DependencyNode,
-    process_statuses: dict[str, ProcessInfo],
-    indentation: str,
-) -> str:
-    """Generate status details for supervisor dependencies."""
-    output = [f"{indentation}{Color.BOLD}{dependency.name}{Color.RESET}:"]
-
-    process_info = process_statuses.get(dependency.name)
-
-    if process_info is None:
-        return "\n".join(
-            [
-                *output,
-                f"{indentation}{BASE_INDENTATION}Type: process",
-                f"{indentation}{BASE_INDENTATION}Status: N/A (process not found)",
-            ]
-        )
-
-    uptime_str = format_uptime(process_info["uptime"])
-
-    details = [
-        "Type: process",
-        f"Status: {process_info['state_name'].lower()}",
-        f"PID: {process_info['pid'] if process_info['pid'] > 0 else 'N/A'}",
-        f"Uptime: {uptime_str}",
-    ]
-
-    output.extend(f"{indentation}{BASE_INDENTATION}{detail}" for detail in details)
-
-    return "\n".join(output)
 
 
 def format_uptime(uptime_seconds: int) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from argparse import Namespace
 from pathlib import Path
@@ -231,3 +232,118 @@ def test_list_running_services_unresolved(
     out = capsys.readouterr().out
     assert "- unresolved\n  status: running\n  location: unknown\n" in out
     assert "Run `devservices up` in unresolved's repository" in out
+
+
+def _record_started_example_service(tmp_path: Path) -> Path:
+    repo_path = tmp_path / "code" / "example-service"
+    create_config_file(
+        repo_path,
+        {
+            "x-sentry-service-config": {
+                "version": 0.1,
+                "service_name": "example-service",
+                "dependencies": {"redis": {"description": "Redis"}},
+                "modes": {"default": ["redis"]},
+            },
+            "services": {"redis": {"image": "redis:6.2.14-alpine"}},
+        },
+    )
+    record_service_repo("example-service", repo_path)
+    State().update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    return repo_path
+
+
+def test_list_services_json_all(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example_repo_path = _record_started_example_service(tmp_path)
+    create_mock_git_repo("basic_repo", tmp_path / "basic")
+    os.chdir(tmp_path / "basic")
+    State().update_service_entry("unresolved", "default", StateTables.STARTING_SERVICES)
+
+    list_services(Namespace(all=True, json=True))
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "services": [
+            {
+                "name": "basic",
+                "status": "stopped",
+                "modes": [],
+                "repo_path": str(tmp_path / "basic"),
+            },
+            {
+                "name": "example-service",
+                "status": "started",
+                "modes": ["default"],
+                "repo_path": str(example_repo_path),
+            },
+            {
+                "name": "unresolved",
+                "status": "starting",
+                "modes": ["default"],
+                "repo_path": None,
+            },
+        ]
+    }
+    assert "Run `devservices up` in unresolved's repository" in captured.err
+
+
+def test_list_services_json_running_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    example_repo_path = _record_started_example_service(tmp_path)
+    create_mock_git_repo("basic_repo", tmp_path / "basic")
+    os.chdir(tmp_path / "basic")
+
+    list_services(Namespace(all=False, json=True))
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "services": [
+            {
+                "name": "example-service",
+                "status": "started",
+                "modes": ["default"],
+                "repo_path": str(example_repo_path),
+            },
+        ]
+    }
+    assert captured.err == ""
+
+
+def test_list_services_json_none_known(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    os.chdir(tmp_path)
+
+    list_services(Namespace(all=True, json=True))
+
+    assert json.loads(capsys.readouterr().out) == {"services": []}
+
+
+def test_list_services_json_config_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    os.chdir(tmp_path)
+    create_config_file(
+        tmp_path,
+        {
+            "x-sentry-service-config": {
+                "version": 0.1,
+                "service_name": "example-service",
+                "dependencies": {"clickhouse": {"description": "Clickhouse"}},
+                "modes": {"default": ["clickhouse"]},
+            },
+        },
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        list_services(Namespace(all=True, json=True))
+
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Dependency 'clickhouse' is not remote" in captured.err
