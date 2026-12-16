@@ -28,6 +28,7 @@ from devservices.constants import DependencyType
 from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ConfigValidationError
+from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
 from devservices.exceptions import InvalidDependencyConfigError
@@ -64,14 +65,11 @@ class DependencyGraph:
 
     def add_edge(self, from_node: DependencyNode, to_node: DependencyNode) -> None:
         if from_node == to_node:
-            # TODO: Add a better exception
-            raise ValueError("Cannot add an edge from a node to itself")
+            raise DependencyCycleError([from_node.name, to_node.name])
         if from_node not in self.graph:
             self.add_node(from_node)
         if to_node not in self.graph:
             self.add_node(to_node)
-
-        # TODO: Should we check for cycles here?
 
         self.graph[from_node].add(to_node)
 
@@ -101,13 +99,49 @@ class DependencyGraph:
                     queue.append(dependency_node)
 
         if len(topological_order) != len(self.graph):
-            # TODO: Add a better exception
-            raise ValueError("Cycle detected in the dependency graph")
+            raise DependencyCycleError([node.name for node in self._find_cycle()])
 
         return topological_order
 
+    def _find_cycle(self) -> list[DependencyNode]:
+        """Return the nodes of one cycle, with the first node repeated at the end."""
+        finished: set[DependencyNode] = set()
+        path: list[DependencyNode] = []
+
+        def visit(node: DependencyNode) -> list[DependencyNode] | None:
+            if node in path:
+                return [*path[path.index(node) :], node]
+            if node in finished:
+                return None
+            path.append(node)
+            for dependency_node in sorted(self.graph[node], key=_node_sort_key):
+                cycle = visit(dependency_node)
+                if cycle is not None:
+                    return cycle
+            path.pop()
+            finished.add(node)
+            return None
+
+        for node in sorted(self.graph, key=_node_sort_key):
+            cycle = visit(node)
+            if cycle is not None:
+                return cycle
+        raise AssertionError("topological_sort found a cycle that _find_cycle did not")
+
     def get_starting_order(self) -> list[DependencyNode]:
         return list(reversed(self.topological_sort()))
+
+
+def _node_sort_key(node: DependencyNode) -> tuple[str, str]:
+    return (node.name, node.dependency_type.value)
+
+
+def _raise_if_cycle(ancestors: tuple[str, ...], service_name: str) -> None:
+    """Raise DependencyCycleError if service_name already depends on itself through ancestors."""
+    if service_name in ancestors:
+        raise DependencyCycleError(
+            [*ancestors[ancestors.index(service_name) :], service_name]
+        )
 
 
 @dataclass(frozen=True)
@@ -271,10 +305,14 @@ def get_non_shared_remote_dependencies(
 def get_installed_remote_dependencies(
     dependencies: list[Dependency],
 ) -> set[InstalledRemoteDependency]:
+    return _get_installed_remote_dependencies(dependencies, ancestors=())
+
+
+def _get_installed_remote_dependencies(
+    dependencies: list[Dependency], ancestors: tuple[str, ...]
+) -> set[InstalledRemoteDependency]:
     installed_dependencies: set[InstalledRemoteDependency] = set()
-    remote_configs = _get_remote_configs(dependencies)
-    while len(remote_configs) > 0:
-        remote_config = remote_configs.pop()
+    for remote_config in _get_remote_configs(dependencies):
         dependency_repo_dir = os.path.join(
             DEVSERVICES_DEPENDENCIES_CACHE_DIR,
             DEPENDENCY_CONFIG_VERSION,
@@ -295,6 +333,7 @@ def get_installed_remote_dependencies(
                 repo_link=remote_config.repo_link,
                 branch=remote_config.branch,
             ) from e
+        _raise_if_cycle(ancestors, service_config.service_name)
         installed_dependencies.add(
             InstalledRemoteDependency(
                 service_name=service_config.service_name,
@@ -302,11 +341,10 @@ def get_installed_remote_dependencies(
                 mode=remote_config.mode,
             )
         )
-        active_nested_dependencies = _get_active_nested_dependencies(
-            service_config, remote_config.mode
+        installed_dependencies |= _get_installed_remote_dependencies(
+            _get_active_nested_dependencies(service_config, remote_config.mode),
+            (*ancestors, service_config.service_name),
         )
-        nested_remote_configs = _get_remote_configs(active_nested_dependencies)
-        remote_configs.extend(nested_remote_configs)
 
     return installed_dependencies
 
@@ -342,7 +380,9 @@ def install_dependencies(
 
 
 def install_dependency(
-    dependency: RemoteConfig, fetched: set[tuple[str, str, str]] | None = None
+    dependency: RemoteConfig,
+    fetched: set[tuple[str, str, str]] | None = None,
+    ancestors: tuple[str, ...] = (),
 ) -> set[InstalledRemoteDependency]:
     # Shared dependencies (e.g. kafka) appear under several services, with or without .git; fetch each once per install
     if fetched is None:
@@ -400,6 +440,7 @@ def install_dependency(
                 branch=dependency.branch,
             ) from e
 
+    _raise_if_cycle(ancestors, installed_config.service_name)
     active_nested_dependencies = _get_active_nested_dependencies(
         installed_config, dependency.mode
     )
@@ -417,7 +458,12 @@ def install_dependency(
 
     with ThreadPoolExecutor() as nested_executor:
         nested_futures = [
-            nested_executor.submit(install_dependency, nested_remote_config, fetched)
+            nested_executor.submit(
+                install_dependency,
+                nested_remote_config,
+                fetched,
+                (*ancestors, installed_config.service_name),
+            )
             for nested_remote_config in nested_remote_configs
         ]
         for nested_future in as_completed(nested_futures):
@@ -568,8 +614,9 @@ def construct_dependency_graph(service: Service, modes: list[str]) -> Dependency
     dependency_graph = DependencyGraph()
 
     def _construct_dependency_graph(
-        service_config: ServiceConfig, modes: list[str]
+        service_config: ServiceConfig, modes: list[str], ancestors: tuple[str, ...]
     ) -> None:
+        _raise_if_cycle(ancestors, service_config.service_name)
         service_mode_dependencies = set()
         for mode in modes:
             service_mode_dependencies.update(service_config.modes.get(mode, []))
@@ -588,7 +635,11 @@ def construct_dependency_graph(service: Service, modes: list[str]) -> Dependency
             )
             if _has_remote_config(dependency.remote):
                 dependency_config = get_remote_dependency_config(dependency.remote)
-                _construct_dependency_graph(dependency_config, [dependency.remote.mode])
+                _construct_dependency_graph(
+                    dependency_config,
+                    [dependency.remote.mode],
+                    (*ancestors, service_config.service_name),
+                )
 
-    _construct_dependency_graph(service.config, modes)
+    _construct_dependency_graph(service.config, modes, ancestors=())
     return dependency_graph

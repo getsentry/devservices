@@ -18,11 +18,14 @@ from devservices.constants import CONFIG_FILE_NAME
 from devservices.constants import DEPENDENCY_CONFIG_VERSION
 from devservices.constants import DEVSERVICES_DIR_NAME
 from devservices.constants import DependencyType
+from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
+from devservices.utils.dependencies import DependencyGraph
 from devservices.utils.dependencies import DependencyNode
+from devservices.utils.dependencies import DependencyUpdateMode
 from devservices.utils.dependencies import InstalledRemoteDependency
 from devservices.utils.dependencies import _fetch_dependency
 from devservices.utils.dependencies import construct_dependency_graph
@@ -2362,3 +2365,134 @@ def test_get_non_shared_remote_dependencies_after_upgrade(
             "service-1",
             "service-2",
         ]
+
+
+def _remote_dependency_config(
+    service_name: str, remote_service_name: str
+) -> dict[str, object]:
+    """Return a service config whose default mode depends on one remote service."""
+    return {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": service_name,
+            "dependencies": {
+                remote_service_name: {
+                    "description": remote_service_name,
+                    "remote": {
+                        "repo_name": remote_service_name,
+                        "repo_link": f"https://github.com/getsentry/{remote_service_name}",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": [remote_service_name]},
+        },
+    }
+
+
+def _service_with_remote_dependency(
+    service_name: str, remote_service_name: str
+) -> Service:
+    return Service(
+        name=service_name,
+        repo_path=f"/path/to/{service_name}",
+        config=ServiceConfig(
+            version=0.1,
+            service_name=service_name,
+            dependencies={
+                remote_service_name: Dependency(
+                    description=remote_service_name,
+                    dependency_type=DependencyType.SERVICE,
+                    remote=RemoteConfig(
+                        repo_name=remote_service_name,
+                        repo_link=f"https://github.com/getsentry/{remote_service_name}",
+                        branch="main",
+                    ),
+                ),
+            },
+            modes={"default": [remote_service_name]},
+        ),
+    )
+
+
+def _cache_remote_dependency_cycle() -> Service:
+    """Cache service-b -> service-a -> service-b and return service-a, which depends on service-b."""
+    cache_dir = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR) / DEPENDENCY_CONFIG_VERSION
+    )
+    create_config_file(
+        cache_dir / "service-a", _remote_dependency_config("service-a", "service-b")
+    )
+    create_config_file(
+        cache_dir / "service-b", _remote_dependency_config("service-b", "service-a")
+    )
+    return _service_with_remote_dependency("service-a", "service-b")
+
+
+def test_add_edge_to_itself_raises_dependency_cycle_error() -> None:
+    node = DependencyNode(name="service-a", dependency_type=DependencyType.SERVICE)
+
+    with pytest.raises(DependencyCycleError) as exc_info:
+        DependencyGraph().add_edge(node, node)
+
+    assert exc_info.value.cycle == ["service-a", "service-a"]
+    assert str(exc_info.value) == ("Dependency cycle detected: service-a -> service-a")
+
+
+def test_topological_sort_reports_the_services_in_the_cycle() -> None:
+    service_a = DependencyNode(name="service-a", dependency_type=DependencyType.SERVICE)
+    service_b = DependencyNode(name="service-b", dependency_type=DependencyType.SERVICE)
+    service_c = DependencyNode(name="service-c", dependency_type=DependencyType.SERVICE)
+    redis = DependencyNode(name="redis", dependency_type=DependencyType.COMPOSE)
+    dependency_graph = DependencyGraph()
+    dependency_graph.add_edge(service_a, redis)
+    dependency_graph.add_edge(service_a, service_b)
+    dependency_graph.add_edge(service_b, service_c)
+    dependency_graph.add_edge(service_c, service_a)
+
+    with pytest.raises(DependencyCycleError) as exc_info:
+        dependency_graph.topological_sort()
+
+    assert exc_info.value.cycle == ["service-a", "service-b", "service-c", "service-a"]
+
+
+def test_construct_dependency_graph_remote_cycle() -> None:
+    service = _cache_remote_dependency_cycle()
+
+    with pytest.raises(DependencyCycleError) as exc_info:
+        construct_dependency_graph(service, ["default"])
+
+    assert exc_info.value.cycle == ["service-a", "service-b", "service-a"]
+
+
+def test_install_and_verify_dependencies_cached_remote_cycle() -> None:
+    service = _cache_remote_dependency_cycle()
+
+    with pytest.raises(DependencyCycleError) as exc_info:
+        install_and_verify_dependencies(service)
+
+    assert exc_info.value.cycle == ["service-b", "service-a", "service-b"]
+
+
+def test_install_and_verify_dependencies_fetched_remote_cycle() -> None:
+    service = _service_with_remote_dependency("service-a", "service-b")
+
+    with (
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=_url_dispatch(
+                {
+                    "service-a": _make_zip_bytes(
+                        _remote_dependency_config("service-a", "service-b")
+                    ),
+                    "service-b": _make_zip_bytes(
+                        _remote_dependency_config("service-b", "service-a")
+                    ),
+                }
+            ),
+        ),
+        pytest.raises(DependencyCycleError) as exc_info,
+    ):
+        install_and_verify_dependencies(service, DependencyUpdateMode.FORCE)
+
+    assert exc_info.value.cycle == ["service-b", "service-a", "service-b"]

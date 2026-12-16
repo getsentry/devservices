@@ -180,3 +180,11 @@ class SupervisorProcessError(SupervisorError):
     """Raised when there's an error with a supervisor process."""
 
     pass
+
+
+class DependencyCycleError(Exception):
+    """Raised when service dependencies form a cycle."""
+
+    def __init__(self, cycle: list[str]) -> None:
+        self.cycle = cycle
+        super().__init__(f"Dependency cycle detected: {' -> '.join(cycle)}")
