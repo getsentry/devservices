@@ -7,7 +7,7 @@ Python CLI that manages Docker Compose and supervisor dependencies for Sentry se
 Set up with `devenv sync`, or `mise run setup` where mise is installed. It runs `uv sync` and installs the prek hooks. [mise.toml](mise.toml) pins uv. Without `mise activate`, prefix these commands with `mise exec --`.
 
 - Test: `uv run pytest -n4`. Tests marked `integration` call real GitHub.
-- Lint, format, and type check: `uv run prek run --all-files` (ruff, mypy, shellcheck).
+- Lint, format, type check, and audit workflows: `uv run prek run --all-files` (ruff, mypy, shellcheck, workflow schemas, zizmor).
 
 ## Invariants
 
