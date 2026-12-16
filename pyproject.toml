@@ -40,6 +40,9 @@ markers = [
     "integration: tests that hit real external services (run in CI only)",
 ]
 
+[tool.uv]
+exclude-newer = "7 days"
+
 [[tool.uv.index]]
 name = "sfw"
 url = "https://sfw.security.sentry.io/pypi/simple"
