@@ -143,6 +143,7 @@ def test_clear_state(tmp_path: Path) -> None:
         )
         state.update_service_runtime("first-service", ServiceRuntime.CONTAINERIZED)
         state.update_service_runtime("second-service", ServiceRuntime.LOCAL)
+        state.update_service_repo_path("first-service", "/code/first-service")
         assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
             "first-service"
         ]
@@ -158,3 +159,21 @@ def test_clear_state(tmp_path: Path) -> None:
         assert state.get_service_entries(StateTables.STARTING_SERVICES) == []
         assert state.get_services_by_runtime(ServiceRuntime.CONTAINERIZED) == []
         assert state.get_services_by_runtime(ServiceRuntime.LOCAL) == []
+        assert state.get_service_repo_paths() == {}
+
+
+def test_service_repo_path(tmp_path: Path) -> None:
+    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
+        state = State()
+        assert state.get_service_repo_path("example-service") is None
+        state.update_service_repo_path("example-service", "/code/old")
+        state.update_service_repo_path("example-service", "/code/new")
+        assert state.get_service_repo_path("Example-Service") == "/code/new"
+        assert state.get_service_repo_paths() == {"example-service": "/code/new"}
+        state.update_service_entry(
+            "example-service", "default", StateTables.STARTED_SERVICES
+        )
+        state.remove_service_entry("example-service", StateTables.STARTED_SERVICES)
+        assert state.get_service_repo_path("example-service") == "/code/new"
+        state.remove_stale_service_entry("example-service")
+        assert state.get_service_repo_path("example-service") is None

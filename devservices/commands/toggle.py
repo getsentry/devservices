@@ -72,6 +72,7 @@ def toggle(args: Namespace) -> None:
 
     desired_runtime = args.runtime
     state = State()
+    state.update_service_repo_path(service.name, service.repo_path)
     current_runtime = state.get_service_runtime(service.name)
     if desired_runtime is None:
         desired_runtime = get_opposite_runtime(current_runtime).value

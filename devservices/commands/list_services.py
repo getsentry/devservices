@@ -8,15 +8,14 @@ from sentry_sdk import capture_exception
 
 from devservices.exceptions import ConfigError
 from devservices.utils.console import Console
-from devservices.utils.devenv import get_coderoot
-from devservices.utils.services import get_local_services
+from devservices.utils.services import get_known_services
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 
 
 def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     parser = subparsers.add_parser(
-        "list-services", help="List the services installed locally", aliases=["ls"]
+        "list-services", help="List the services that devservices knows", aliases=["ls"]
     )
     parser.add_argument(
         "-a",
@@ -28,11 +27,10 @@ def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def list_services(args: Namespace) -> None:
-    """List the services installed locally."""
+    """List the services that devservices has started or toggled, and the current directory's."""
     console = Console()
-    coderoot = get_coderoot()
     try:
-        services = get_local_services(coderoot)
+        services = get_known_services()
     except ConfigError as e:
         capture_exception(e)
         console.failure(str(e))
@@ -43,7 +41,10 @@ def list_services(args: Namespace) -> None:
     running_services = starting_services.union(started_services)
 
     if not services:
-        console.warning("No services found")
+        console.warning(
+            "No services found. devservices lists the services it has started or "
+            "toggled, and the service in the current directory."
+        )
         return
 
     services_to_show = (
@@ -51,7 +52,7 @@ def list_services(args: Namespace) -> None:
     )
 
     if args.all:
-        console.info("Services installed locally:")
+        console.info("Known services:")
     else:
         console.info("Running services:")
 

@@ -12,6 +12,15 @@ def clear_singleton_instance() -> None:
 
 
 @pytest.fixture(autouse=True)
+def isolated_state_db(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep tests that do not set STATE_DB_FILE out of the developer's state database."""
+    state_db_file = tmp_path_factory.mktemp("state") / "state"
+    monkeypatch.setattr("devservices.utils.state.STATE_DB_FILE", str(state_db_file))
+
+
+@pytest.fixture(autouse=True)
 def deterministic_github_auth(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:

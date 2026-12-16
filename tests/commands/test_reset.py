@@ -191,12 +191,9 @@ def test_reset_with_service_name_container_removal_error(
     create_config_file(service_path, config)
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
     ):
         state = State()
+        state.update_service_repo_path("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -265,12 +262,9 @@ def test_reset_with_service_name_volume_removal_error(
     create_config_file(service_path, config)
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
     ):
         state = State()
+        state.update_service_repo_path("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -334,12 +328,9 @@ def test_reset_with_service_name(
     create_config_file(service_path, config)
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
     ):
         state = State()
+        state.update_service_repo_path("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -417,12 +408,10 @@ def test_reset_with_multiple_services_depending_on_same_service(
     create_config_file(service_2_path, service_2_config)
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
     ):
         state = State()
+        state.update_service_repo_path("test-service-1", str(service_1_path))
+        state.update_service_repo_path("test-service-2", str(service_2_path))
         state.update_service_entry(
             "test-service-1", "default", StateTables.STARTED_SERVICES
         )
@@ -508,12 +497,10 @@ def test_reset_with_multiple_services_depending_on_different_service(
     create_config_file(service_2_path, service_2_config)
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
     ):
         state = State()
+        state.update_service_repo_path("test-service-1", str(service_1_path))
+        state.update_service_repo_path("test-service-2", str(service_2_path))
         state.update_service_entry(
             "test-service-1", "default", StateTables.STARTED_SERVICES
         )

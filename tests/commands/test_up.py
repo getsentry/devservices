@@ -164,6 +164,7 @@ def test_up_simple(
         mock_remove_service_entry.assert_called_once_with(
             "example-service", StateTables.STARTING_SERVICES
         )
+        assert State().get_service_repo_path("example-service") == str(service_path)
 
         mock_check_all_containers_healthy.assert_called_once()
         captured = capsys.readouterr()
@@ -1221,10 +1222,6 @@ def test_up_multiple_modes_overlapping_running_service(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         mock_redis_config = {
@@ -1444,10 +1441,6 @@ def test_up_dependency_set_to_local(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -1490,6 +1483,9 @@ def test_up_dependency_set_to_local(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
+        State().update_service_repo_path(
+            "local-runtime-service", str(local_runtime_service_path)
+        )
 
         other_config = {
             "x-sentry-service-config": {
@@ -1521,6 +1517,7 @@ def test_up_dependency_set_to_local(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
+        State().update_service_repo_path("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 
@@ -1799,10 +1796,6 @@ def test_up_nested_dependency_set_to_local(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         local_runtime_config = {
@@ -1821,6 +1814,9 @@ def test_up_nested_dependency_set_to_local(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
+        State().update_service_repo_path(
+            "local-runtime-service", str(local_runtime_service_path)
+        )
 
         child_config = {
             "x-sentry-service-config": {
@@ -1846,6 +1842,7 @@ def test_up_nested_dependency_set_to_local(
 
         child_service_path = tmp_path / "code" / "child-service"
         create_config_file(child_service_path, child_config)
+        State().update_service_repo_path("child-service", str(child_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -1869,6 +1866,7 @@ def test_up_nested_dependency_set_to_local(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
+        State().update_service_repo_path("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 
@@ -2109,10 +2107,6 @@ def test_up_does_not_bring_up_nested_dependency_if_set_to_local_and_mode_does_no
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         local_runtime_config = {
@@ -2291,10 +2285,6 @@ def test_up_does_not_bring_up_dependency_if_set_to_local_and_mode_does_not_conta
         mock.patch(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
         ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):

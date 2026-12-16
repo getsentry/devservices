@@ -230,41 +230,6 @@ def test_down_no_config_file(
     mock_remove_service_entry.assert_not_called()
 
 
-def test_down_missing_coderoot(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config = {
-        "x-sentry-service-config": {
-            "version": 0.1,
-            "service_name": "example-service",
-            "dependencies": {"redis": {"description": "Redis"}},
-            "modes": {"default": ["redis"]},
-        },
-        "services": {"redis": {"image": "redis:6.2.14-alpine"}},
-    }
-    service_path = tmp_path / "example-service"
-    create_config_file(service_path, config)
-    os.chdir(service_path)
-
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch("devservices.utils.devenv.home", str(tmp_path / "home")),
-    ):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        with pytest.raises(SystemExit) as excinfo:
-            down(Namespace(service_name=None, debug=False, exclude_local=False))
-        assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
-            "example-service"
-        ]
-
-    assert excinfo.value.code == 1
-    coderoot = tmp_path / "home" / "code"
-    assert f"Code root {coderoot} does not exist" in capsys.readouterr().out
-
-
 @mock.patch("devservices.utils.docker_compose.subprocess.run")
 @mock.patch("devservices.utils.state.State.remove_service_entry")
 def test_down_error(
@@ -468,10 +433,6 @@ def test_down_overlapping_services(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -610,10 +571,6 @@ def test_down_does_not_stop_service_being_used_by_another_service(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -656,6 +613,7 @@ def test_down_does_not_stop_service_being_used_by_another_service(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
+        State().update_service_repo_path("example-service", str(example_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -684,6 +642,7 @@ def test_down_does_not_stop_service_being_used_by_another_service(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
+        State().update_service_repo_path("other-service", str(other_service_path))
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
@@ -776,10 +735,6 @@ def test_down_does_not_stop_nested_service_being_used_by_another_service(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -814,6 +769,7 @@ def test_down_does_not_stop_nested_service_being_used_by_another_service(
 
         child_service_path = tmp_path / "code" / "child-service"
         create_config_file(child_service_path, child_config)
+        State().update_service_repo_path("child-service", str(child_service_path))
 
         parent_config = {
             "x-sentry-service-config": {
@@ -861,6 +817,9 @@ def test_down_does_not_stop_nested_service_being_used_by_another_service(
 
         grandparent_service_path = tmp_path / "code" / "other-service"
         create_config_file(grandparent_service_path, grandparent_config)
+        State().update_service_repo_path(
+            "grandparent-service", str(grandparent_service_path)
+        )
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
@@ -945,10 +904,6 @@ def test_down_overlapping_non_remote_services(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -967,6 +922,7 @@ def test_down_overlapping_non_remote_services(
 
         redis_service_path = tmp_path / "code" / "redis"
         create_config_file(redis_service_path, redis_config)
+        State().update_service_repo_path("redis", str(redis_service_path))
 
         example_config = {
             "x-sentry-service-config": {
@@ -994,6 +950,7 @@ def test_down_overlapping_non_remote_services(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
+        State().update_service_repo_path("example-service", str(example_service_path))
         os.chdir(example_service_path)
 
         state = State()
@@ -1065,10 +1022,6 @@ def test_down_local_service_with_dependent_service_running(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -1111,6 +1064,9 @@ def test_down_local_service_with_dependent_service_running(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
+        State().update_service_repo_path(
+            "local-runtime-service", str(local_runtime_service_path)
+        )
 
         other_config = {
             "x-sentry-service-config": {
@@ -1139,6 +1095,7 @@ def test_down_local_service_with_dependent_service_running(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
+        State().update_service_repo_path("other-service", str(other_service_path))
 
         os.chdir(local_runtime_service_path)
 
@@ -1254,10 +1211,6 @@ def test_down_shared_and_local_dependencies(
             "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         redis_config = {
@@ -1300,6 +1253,9 @@ def test_down_shared_and_local_dependencies(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
+        State().update_service_repo_path(
+            "local-runtime-service", str(local_runtime_service_path)
+        )
 
         other_config = {
             "x-sentry-service-config": {
@@ -1328,6 +1284,7 @@ def test_down_shared_and_local_dependencies(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
+        State().update_service_repo_path("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 

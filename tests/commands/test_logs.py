@@ -23,6 +23,7 @@ from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import HealthCheckEntry
 from devservices.utils.docker_compose import DockerComposeCommand
 from devservices.utils.services import Service
+from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import create_mock_git_repo
@@ -43,10 +44,7 @@ def test_logs_no_specified_service_not_running(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service
         test_service_repo_path = tmp_path / "test-service"
@@ -114,10 +112,7 @@ def test_logs_no_specified_service_success(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service
         test_service_repo_path = tmp_path / "test-service"
@@ -225,13 +220,12 @@ def test_logs_config_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with mock.patch(
-        "devservices.utils.services.get_coderoot",
-        return_value=str(tmp_path / "code"),
-    ):
+    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
         # Create an invalid config file
         test_service_repo_path = tmp_path / "code" / "test-service"
         create_mock_git_repo("invalid_repo", test_service_repo_path)
+        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        os.chdir(tmp_path)
 
         args = Namespace(service_name="test-service")
 
@@ -239,18 +233,16 @@ def test_logs_config_error(
             logs(args)
 
         captured = capsys.readouterr()
-        assert "test-service was found with an invalid config" in captured.out
+        assert f"{test_service_repo_path} was found with an invalid config" in (
+            captured.out
+        )
 
 
 def test_logs_service_not_found_error(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    with mock.patch(
-        "devservices.utils.services.get_coderoot",
-        return_value=str(tmp_path / "code"),
-    ):
-        # Create empty code directory
-        os.makedirs(tmp_path / "code", exist_ok=True)
+    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
+        os.chdir(tmp_path)
 
         args = Namespace(service_name="nonexistent-service")
 
@@ -258,9 +250,8 @@ def test_logs_service_not_found_error(
             logs(args)
 
         captured = capsys.readouterr()
-        assert (
-            f"{Color.RED}Service 'nonexistent-service' not found.{Color.RESET}"
-            == captured.out.strip()
+        assert captured.out.startswith(
+            f"{Color.RED}Service 'nonexistent-service' not found."
         )
 
 
@@ -277,10 +268,7 @@ def test_logs_dependency_error(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service
         test_service_repo_path = tmp_path / "code" / "test-service"
@@ -299,6 +287,7 @@ def test_logs_dependency_error(
             },
         }
         create_config_file(test_service_repo_path, config)
+        State().update_service_repo_path("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -334,10 +323,7 @@ def test_logs_docker_compose_error(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service
         test_service_repo_path = tmp_path / "code" / "test-service"
@@ -356,6 +342,7 @@ def test_logs_docker_compose_error(
             },
         }
         create_config_file(test_service_repo_path, config)
+        State().update_service_repo_path("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -394,10 +381,7 @@ def test_logs_with_supervisor_dependencies(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service with supervisor dependencies
         test_service_repo_path = tmp_path / "code" / "test-service"
@@ -425,6 +409,7 @@ def test_logs_with_supervisor_dependencies(
             },
         }
         create_config_file(test_service_repo_path, config)
+        State().update_service_repo_path("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -585,10 +570,7 @@ def test_logs_with_active_modes(
             "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
-        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         # Create a test service with multiple modes
         test_service_repo_path = tmp_path / "code" / "test-service"
@@ -612,6 +594,7 @@ def test_logs_with_active_modes(
             },
         }
         create_config_file(test_service_repo_path, config)
+        State().update_service_repo_path("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
