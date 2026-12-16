@@ -8,11 +8,18 @@ from typing import TypedDict
 
 from sentry_sdk import capture_exception
 
+from devservices.configs.service_config import ServiceConfig
 from devservices.constants import DependencyType
 from devservices.exceptions import ConfigError
 from devservices.exceptions import ConfigNotFoundError
+from devservices.exceptions import DependencyError
+from devservices.exceptions import ModeDoesNotExistError
 from devservices.exceptions import ServiceNotFoundError
 from devservices.utils.console import Console
+from devservices.utils.dependencies import get_remote_dependency_config
+from devservices.utils.dependencies import install_dependencies
+from devservices.utils.dependencies import raise_if_dependency_cycle
+from devservices.utils.dependencies import verify_local_dependencies
 from devservices.utils.json_output import add_json_argument
 from devservices.utils.json_output import json_command
 from devservices.utils.json_output import json_requested
@@ -24,6 +31,7 @@ class DependencyListing(TypedDict):
     name: str
     type: DependencyType
     description: str
+    dependencies: list[DependencyListing]
 
 
 class DependencyList(TypedDict):
@@ -69,14 +77,23 @@ def list_dependencies(args: Namespace, stdout: TextIO) -> None:
         console.failure(str(e))
         exit(1)
 
-    dependencies = [
-        DependencyListing(
-            name=dependency_name,
-            type=dependency.dependency_type,
-            description=dependency.description,
+    try:
+        remote_dependencies = list(service.config.dependencies.values())
+        if not verify_local_dependencies(remote_dependencies):
+            install_dependencies(remote_dependencies)
+        dependencies = _list_dependency_tree(
+            service.config, list(service.config.dependencies), ancestors=()
         )
-        for dependency_name, dependency in service.config.dependencies.items()
-    ]
+    except DependencyError as de:
+        capture_exception(de)
+        console.failure(
+            f"{str(de)}. If this error persists, try running `devservices purge`"
+        )
+        exit(1)
+    except (ConfigError, ModeDoesNotExistError) as e:
+        capture_exception(e)
+        console.failure(str(e))
+        exit(1)
 
     if json_requested(args):
         write_json(
@@ -89,5 +106,53 @@ def list_dependencies(args: Namespace, stdout: TextIO) -> None:
         return
 
     console.info(f"Dependencies of {service.name}:")
+    _print_dependency_tree(console, dependencies, indentation="")
+
+
+def _list_dependency_tree(
+    service_config: ServiceConfig,
+    dependency_names: list[str],
+    ancestors: tuple[str, ...],
+) -> list[DependencyListing]:
+    """List the named dependencies of service_config in config order.
+
+    Each remote dependency lists the dependencies of its mode. Its config must
+    already be cached.
+    """
+    raise_if_dependency_cycle(ancestors, service_config.service_name)
+    ancestors = (*ancestors, service_config.service_name)
+    listings: list[DependencyListing] = []
+    for dependency_name, dependency in service_config.dependencies.items():
+        if dependency_name not in dependency_names:
+            continue
+        nested_listings: list[DependencyListing] = []
+        if dependency.remote is not None:
+            remote_config = get_remote_dependency_config(dependency.remote)
+            if dependency.remote.mode not in remote_config.modes:
+                raise ModeDoesNotExistError(
+                    service_name=remote_config.service_name,
+                    mode=dependency.remote.mode,
+                    available_modes=list(remote_config.modes),
+                )
+            nested_listings = _list_dependency_tree(
+                remote_config, remote_config.modes[dependency.remote.mode], ancestors
+            )
+        listings.append(
+            DependencyListing(
+                name=dependency_name,
+                type=dependency.dependency_type,
+                description=dependency.description,
+                dependencies=nested_listings,
+            )
+        )
+    return listings
+
+
+def _print_dependency_tree(
+    console: Console, dependencies: list[DependencyListing], indentation: str
+) -> None:
     for dependency in dependencies:
-        console.info(f"- {dependency['name']}: {dependency['description']}")
+        console.info(
+            f"{indentation}- {dependency['name']}: {dependency['description']}"
+        )
+        _print_dependency_tree(console, dependency["dependencies"], indentation + "  ")
