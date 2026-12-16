@@ -56,9 +56,7 @@ def list_services(args: Namespace, stdout: TextIO) -> None:
     except ConfigError as e:
         capture_exception(e)
         console.failure(str(e))
-        if output_json:
-            exit(1)
-        return
+        exit(1)
     state = State()
     starting_services = set(state.get_service_entries(StateTables.STARTING_SERVICES))
     started_services = set(state.get_service_entries(StateTables.STARTED_SERVICES))
