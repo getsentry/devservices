@@ -48,6 +48,8 @@ The global `-c <path>` flag (`--config`) loads a config file from another path. 
 
 Every key in a document is always present. A value that devservices does not know is `null`.
 
+`list-dependencies --json` uses the dependency types of the config, and `status --json` names what runs. A `compose` dependency is a `container` node in `status --json`, and a `supervisor` dependency is a `process` node. `service` means the same in both.
+
 ### `devservices status --json`
 
 The document is the status tree of the service. Each node has a `type`:
