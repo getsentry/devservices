@@ -4,8 +4,12 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
+
+from devservices.constants import DEPENDENCY_CONFIG_VERSION
+from testing.utils import create_config_file
 
 FAKE_TOOL = """#!/bin/sh
 echo "${0##*/} $*" >> "$TOOL_LOG"
@@ -15,8 +19,15 @@ fi
 """
 
 
-def run_devservices(tmp_path: Path, *argv: str) -> tuple[int, list[str]]:
-    """Run the CLI with fake docker, colima, limactl and devenv on PATH and return the tool calls."""
+class CliRun(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
+    tool_calls: list[str]
+
+
+def run_devservices(tmp_path: Path, *argv: str) -> CliRun:
+    """Run the CLI in tmp_path/work with HOME=tmp_path and fake docker, colima, limactl and devenv on PATH."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool in ("docker", "colima", "limactl", "devenv"):
@@ -25,7 +36,7 @@ def run_devservices(tmp_path: Path, *argv: str) -> tuple[int, list[str]]:
         path.chmod(0o755)
     tool_log = tmp_path / "tools.log"
     workdir = tmp_path / "work"
-    workdir.mkdir()
+    workdir.mkdir(exist_ok=True)
     result = subprocess.run(
         [sys.executable, "-m", "devservices.main", *argv],
         cwd=workdir,
@@ -40,16 +51,66 @@ def run_devservices(tmp_path: Path, *argv: str) -> tuple[int, list[str]]:
         text=True,
     )
     calls = tool_log.read_text().splitlines() if tool_log.exists() else []
-    return result.returncode, calls
+    return CliRun(result.returncode, result.stdout, result.stderr, calls)
 
 
 @pytest.mark.parametrize("argv", [["--version"], ["--help"], []])
 def test_no_docker_for_version_or_help(tmp_path: Path, argv: list[str]) -> None:
-    returncode, calls = run_devservices(tmp_path, *argv)
-    assert returncode == 0
-    assert calls == []
+    run = run_devservices(tmp_path, *argv)
+    assert run.returncode == 0
+    assert run.tool_calls == []
 
 
 def test_up_checks_docker(tmp_path: Path) -> None:
-    _, calls = run_devservices(tmp_path, "up")
-    assert calls[:2] == ["docker info", "docker compose version --short"]
+    run = run_devservices(tmp_path, "up")
+    assert run.tool_calls[:2] == ["docker info", "docker compose version --short"]
+
+
+def remote_dependency_config(
+    service_name: str, remote_service_name: str
+) -> dict[str, object]:
+    """Return a service config whose default mode depends on one remote service."""
+    return {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": service_name,
+            "dependencies": {
+                remote_service_name: {
+                    "description": remote_service_name,
+                    "remote": {
+                        "repo_name": remote_service_name,
+                        "repo_link": f"https://github.com/getsentry/{remote_service_name}",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": [remote_service_name]},
+        },
+    }
+
+
+def test_up_reports_dependency_cycle(tmp_path: Path) -> None:
+    cache_dir = (
+        tmp_path
+        / ".cache"
+        / "sentry-devservices"
+        / "dependencies"
+        / DEPENDENCY_CONFIG_VERSION
+    )
+    create_config_file(
+        tmp_path / "work", remote_dependency_config("service-a", "service-b")
+    )
+    create_config_file(
+        cache_dir / "service-a", remote_dependency_config("service-a", "service-b")
+    )
+    create_config_file(
+        cache_dir / "service-b", remote_dependency_config("service-b", "service-a")
+    )
+
+    run = run_devservices(tmp_path, "up", "--offline")
+
+    assert run.returncode == 1
+    assert (
+        "Dependency cycle detected: service-b -> service-a -> service-b" in run.stdout
+    )
+    assert "Traceback" not in run.stderr

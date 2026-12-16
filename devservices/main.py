@@ -35,6 +35,7 @@ from devservices.commands import toggle
 from devservices.commands import up
 from devservices.commands import update
 from devservices.constants import LOGGER_NAME
+from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DockerComposeInstallationError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import GitError
@@ -195,6 +196,12 @@ def main() -> None:
         with start_span(name=args.command, attributes={"sentry.op": "command"}) as span:
             try:
                 args.func(args)
+            except DependencyCycleError as e:
+                capture_exception(e, level="info")
+                console.failure(
+                    f"{e}. Remove one of these dependencies from its devservices config."
+                )
+                exc = SystemExit(1)
             except BaseException as e:
                 exc = e
 

@@ -58,6 +58,7 @@ The global `-c <path>` flag (`--config`) loads a config file from another path. 
 # - dependencies: Each dependency accepts only `description` and `remote`.
 #   - A dependency without `remote` must match a service in `services` or a program in `x-programs`.
 #   - A dependency with `remote` is fetched from the `devservices` directory of that repository. Example: https://github.com/getsentry/snuba/blob/59a5258ccbb502827ebc1d3b1bf80c607a3301bf/devservices/config.yml#L8
+#   - Remote dependencies must not form a cycle. A command that finds one prints the services in the cycle and exits with status 1.
 # - modes: Each mode lists the dependencies it runs. A `default` mode is required.
 # - healthcheck_timeout: Optional. Seconds to wait for all containers to become healthy. Defaults to 180.
 x-sentry-service-config:
