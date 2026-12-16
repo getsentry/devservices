@@ -74,11 +74,29 @@ class DockerError(Exception):
         self.stderr = stderr
 
 
+# Docker Compose reports these failures of the network, registry credentials,
+# and host ports only as text on stderr.
+DOCKER_COMPOSE_ENVIRONMENT_FAILURES = (
+    "dial tcp",
+    "authentication failed",
+    "error getting credentials",
+    "artifactregistry.repositories.downloadartifacts",
+    "port is already allocated",
+    "address already in use",
+)
+
+
 class DockerComposeError(DockerError):
     """Base class for Docker Compose related errors."""
 
     def __str__(self) -> str:
         return f"DockerComposeError: {self.command} returned {self.returncode} error: {self.stderr}"
+
+    @property
+    def is_environment_failure(self) -> bool:
+        """Whether the network, registry credentials, or a busy host port caused the failure."""
+        stderr = (self.stderr or "").lower()
+        return any(failure in stderr for failure in DOCKER_COMPOSE_ENVIRONMENT_FAILURES)
 
 
 class ModeDoesNotExistError(Exception):
@@ -188,3 +206,10 @@ class DependencyCycleError(Exception):
     def __init__(self, cycle: list[str]) -> None:
         self.cycle = cycle
         super().__init__(f"Dependency cycle detected: {' -> '.join(cycle)}")
+
+
+def is_environment_error(exc: BaseException) -> bool:
+    """Whether exc comes from the user's environment rather than from a devservices bug."""
+    if isinstance(exc, (DockerDaemonNotRunningError, ConfigNotFoundError)):
+        return True
+    return isinstance(exc, DockerComposeError) and exc.is_environment_failure

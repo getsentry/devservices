@@ -10,6 +10,9 @@ from devservices import constants
 from devservices.utils.github import _get_token
 from devservices.utils.state import State
 
+# devservices.main initializes the Sentry SDK when it is imported.
+os.environ["DEVSERVICES_DISABLE_SENTRY"] = "1"
+
 # The real directories that devservices writes to. Each test gets its own copy of
 # them, and the audit hook below blocks writes under the real ones.
 USER_DIRS = {

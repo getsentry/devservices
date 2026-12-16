@@ -8,8 +8,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from sentry_sdk.types import Event
+from sentry_sdk.types import Hint
 
 from devservices.constants import DEPENDENCY_CONFIG_VERSION
+from devservices.exceptions import ConfigNotFoundError
+from devservices.exceptions import DockerComposeError
+from devservices.exceptions import DockerDaemonNotRunningError
 from testing.utils import create_config_file
 
 FAKE_TOOL = """#!/bin/sh
@@ -177,3 +182,69 @@ def test_list_dependencies_reports_dependency_cycle(
     assert "Traceback" not in run.stderr
     if json_flag:
         assert run.stdout == ""
+
+
+def test_tests_do_not_send_events_to_sentry() -> None:
+    import sentry_sdk
+
+    import devservices.main  # noqa: F401
+
+    assert not sentry_sdk.get_client().is_active()
+
+
+def _event_for(exc: BaseException) -> tuple[Event, Hint]:
+    event: Event = {"level": "info", "contexts": {"trace": {"trace_id": "trace"}}}
+    return event, {"exc_info": (type(exc), exc, None)}
+
+
+def _compose_error(stderr: str) -> DockerComposeError:
+    return DockerComposeError(
+        command="docker compose up", returncode=1, stdout="", stderr=stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        DockerDaemonNotRunningError(),
+        ConfigNotFoundError("No devservices configuration found in /work"),
+        _compose_error(
+            'Error response from daemon: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io on 127.0.0.53:53: no such host'
+        ),
+        _compose_error(
+            "Error response from daemon: error from registry: authentication failed"
+        ),
+        _compose_error("error getting credentials - err: exit status 1, out: ``"),
+        _compose_error(
+            "Error response from daemon: error from registry: Permission 'artifactregistry.repositories.downloadArtifacts' denied on resource"
+        ),
+        _compose_error(
+            "Error response from daemon: driver failed programming external connectivity on endpoint taskbroker-taskbroker-1: Bind for 0.0.0.0:50051 failed: port is already allocated"
+        ),
+        _compose_error(
+            "Error response from daemon: ports are not available: exposing port TCP 127.0.0.1:6379 -> 127.0.0.1:0: listen tcp4 127.0.0.1:6379: bind: address already in use"
+        ),
+    ],
+)
+def test_before_send_drops_environment_errors(exc: BaseException) -> None:
+    from devservices.main import before_send_error
+
+    assert before_send_error(*_event_for(exc)) is None
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _compose_error(
+            "Error response from daemon: removal of container 1f0507ba0a51 is already in progress"
+        ),
+        _compose_error(""),
+        ValueError("boom"),
+    ],
+)
+def test_before_send_keeps_other_errors(exc: BaseException) -> None:
+    from devservices.main import before_send_error
+
+    event, hint = _event_for(exc)
+
+    assert before_send_error(event, hint) is event

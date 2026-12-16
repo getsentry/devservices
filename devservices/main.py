@@ -39,6 +39,7 @@ from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DockerComposeInstallationError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import GitError
+from devservices.exceptions import is_environment_error
 from devservices.utils.console import Console
 from devservices.utils.docker_compose import check_docker_compose_version
 from devservices.utils.git import get_git_version
@@ -66,12 +67,17 @@ DOCKER_COMMANDS = frozenset(
 )
 
 
-def before_send_error(event: Event, hint: Hint) -> Event:
-    """Gets the trace_id from the errors we care about.
+def before_send_error(event: Event, hint: Hint) -> Event | None:
+    """Drop errors from the user's environment and track the trace IDs of the others.
 
-    This function is used as a before_send callback for Sentry to track error trace IDs.
+    This function is used as a before_send callback for Sentry. Errors that the
+    user's environment causes, such as a stopped Docker daemon, are not sent.
     It adds the trace_id to error_trace_ids set for non-info level events.
     """
+    exc_info = hint.get("exc_info")
+    exc = exc_info[1] if exc_info is not None else None
+    if isinstance(exc, BaseException) and is_environment_error(exc):
+        return None
     if event["level"] != "info":
         error_trace_ids.add(event["contexts"]["trace"]["trace_id"])
     return event
