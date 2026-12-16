@@ -131,6 +131,17 @@ The document is the status tree of the service. Each node has a `type`:
 }
 ```
 
+## Containers
+
+`devservices status` prints the container name of each Docker Compose dependency, including the dependencies of remote services such as `kafka`. `devservices status --json` reports it as `container_name`. To list the container names of a running service:
+
+```sh
+devservices status <service-name> --json | jq -r '.. | objects | select(.type == "container") | .container_name // empty'
+```
+
+- `devservices reset <compose-service>`, such as `devservices reset kafka`, brings down the running services that use the Compose service, then removes its containers and volumes.
+- devservices has no command that stops one dependency. Running services can share a dependency, and `devservices down` stops a shared dependency only after no other running service uses it. To stop a container anyway, run `docker stop <container-name>`. Running services that use it cannot reach it until `devservices up` starts it again.
+
 ## Environment variables
 
 - `GITHUB_TOKEN` or `GH_TOKEN`: Token for downloading remote dependencies from GitHub. Without one, `devservices` uses `gh auth token`, then falls back to rate-limited unauthenticated downloads.
