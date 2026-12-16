@@ -6,14 +6,14 @@ from collections.abc import Generator
 
 
 @contextlib.contextmanager
-def lock(path: str) -> Generator[None, None, None]:
+def lock(path: str) -> Generator[None]:
     with open(path, mode="a+", encoding="utf-8") as f:
         with _locked(f.fileno()):
             yield
 
 
 @contextlib.contextmanager
-def _locked(fileno: int) -> Generator[None, None, None]:
+def _locked(fileno: int) -> Generator[None]:
     try:
         fcntl.flock(fileno, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
