@@ -17,7 +17,7 @@
 1. Add `devservices` to your repository's `requirements.txt` and install it in your virtualenv:
 
    ```
-   devservices==1.6.0
+   devservices==1.6.1
    ```
 
 2. Add a `devservices/config.yml` file to your repository. See [Configuration](#configuration).

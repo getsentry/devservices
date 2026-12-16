@@ -1,3 +1,40 @@
+## 1.6.1
+
+### New Features ✨
+
+- (cli) Add --json to status, list-services, and list-dependencies by @joshuarli with @sentry-junior in [#363](https://github.com/getsentry/devservices/pull/363)
+- (docker-compose) Install compose 5.8.1 and verify its sha256 by @joshuarli with @sentry-junior in [#367](https://github.com/getsentry/devservices/pull/367)
+- (list-dependencies) Show nested dependencies of remote services by @joshuarli with @sentry-junior in [#364](https://github.com/getsentry/devservices/pull/364)
+
+### Bug Fixes 🐛
+
+- (dependencies) Report dependency cycles by service name by @joshuarli with @sentry-junior in [#362](https://github.com/getsentry/devservices/pull/362)
+- (list-services) Exit 1 on invalid config in text mode by @joshuarli with @sentry-junior in [#366](https://github.com/getsentry/devservices/pull/366)
+- (sentry) Stop reporting errors from the user's environment by @joshuarli with @sentry-junior in [#368](https://github.com/getsentry/devservices/pull/368)
+- Retry a rejected GitHub token without it, and lock compose projects by @joshuarli with @sentry-junior in [#369](https://github.com/getsentry/devservices/pull/369)
+- Parse arguments before the Docker checks by @joshuarli with @sentry-junior in [#359](https://github.com/getsentry/devservices/pull/359)
+
+### Documentation 📚
+
+- (status) Document container names, reset, and why there is no stop by @joshuarli with @sentry-junior in [#365](https://github.com/getsentry/devservices/pull/365)
+
+### Internal Changes 🔧
+
+#### Deps
+
+- Sentry-sdk 3.0.2, current dev tools, checkout v7, craft 3.15, Python 3.11 in CI by @joshuarli with @sentry-junior in [#370](https://github.com/getsentry/devservices/pull/370)
+- Drop build, setuptools and wheel from the dev group by @joshuarli with @sentry-junior in [#358](https://github.com/getsentry/devservices/pull/358)
+
+#### Other
+
+- Remove per-test patches of the user directory constants by @joshuarli with @sentry-junior in [#361](https://github.com/getsentry/devservices/pull/361)
+- Keep tests out of the real devservices directories by @joshuarli with @sentry-junior in [#360](https://github.com/getsentry/devservices/pull/360)
+- Drop the PyOxidizer binaries by @joshuarli with @sentry-junior in [#357](https://github.com/getsentry/devservices/pull/357)
+
+### Other
+
+- release: Merge 1.6.0 back into main by @joshuarli with @sentry-junior in [#356](https://github.com/getsentry/devservices/pull/356)
+
 ## 1.6.0
 
 ### New Features ✨
