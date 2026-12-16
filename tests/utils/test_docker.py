@@ -15,6 +15,8 @@ from devservices.constants import Color
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
+from devservices.utils.colima import NO_COLIMA_MESSAGE
+from devservices.utils.colima import ColimaSource
 from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import ContainerNames
 from devservices.utils.docker import HealthCheckEntry
@@ -28,31 +30,60 @@ from devservices.utils.docker import stop_containers
 from devservices.utils.docker import wait_for_healthy
 
 
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch(
+    "devservices.utils.docker.find_colima_source", return_value=ColimaSource.DEVENV
+)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_starts_colima(
+    mock_run: mock.Mock,
+    _mock_find_colima_source: mock.Mock,
+    mock_start_colima: mock.Mock,
+) -> None:
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
+    check_docker_daemon_running()
+    mock_start_colima.assert_called_once_with(ColimaSource.DEVENV)
+
+
+@mock.patch(
+    "devservices.utils.docker.start_colima",
+    side_effect=subprocess.CalledProcessError(1, "colima start"),
+)
+@mock.patch(
+    "devservices.utils.docker.find_colima_source", return_value=ColimaSource.MISE
+)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_error(
-    mock_run: mock.Mock, capsys: pytest.CaptureFixture[str]
+    mock_run: mock.Mock,
+    _mock_find_colima_source: mock.Mock,
+    _mock_start_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mock_run.side_effect = subprocess.CalledProcessError(1, "cmd")
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
     with pytest.raises(DockerDaemonNotRunningError):
         check_docker_daemon_running()
-    mock_run.assert_has_calls(
-        [
-            mock.call(
-                ["docker", "info"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ),
-            mock.call(
-                ["devenv", "colima", "start"],
-                check=True,
-            ),
-        ]
-    )
     assert (
         capsys.readouterr().out
         == f"Docker daemon is not running. Checking if colima is available\n{Color.RED}Failed to start colima{Color.RESET}\n"
     )
+
+
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("devservices.utils.docker.find_colima_source", return_value=None)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_without_colima(
+    mock_run: mock.Mock,
+    _mock_find_colima_source: mock.Mock,
+    mock_start_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
+    with pytest.raises(DockerDaemonNotRunningError):
+        check_docker_daemon_running()
+    mock_start_colima.assert_not_called()
+    out = capsys.readouterr().out
+    assert NO_COLIMA_MESSAGE in out
+    assert "mise.toml" in out and "devenv" in out
 
 
 @mock.patch("subprocess.run")

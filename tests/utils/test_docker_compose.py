@@ -128,7 +128,9 @@ def test_check_docker_compose_invalid_version(
     "subprocess.run",
     side_effect=[
         subprocess.CalledProcessError(returncode=1, cmd="docker info"),
-        subprocess.CalledProcessError(returncode=1, cmd="devenv colima start"),
+        subprocess.CalledProcessError(
+            returncode=1, cmd="mise ls --current --json colima"
+        ),
     ],
 )
 @mock.patch(

@@ -13,6 +13,9 @@ from devservices.constants import HEALTHCHECK_TIMEOUT
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
+from devservices.utils.colima import NO_COLIMA_MESSAGE
+from devservices.utils.colima import find_colima_source
+from devservices.utils.colima import start_colima
 from devservices.utils.console import Console
 from devservices.utils.console import Status
 
@@ -36,7 +39,11 @@ def check_docker_daemon_running() -> None:
     except subprocess.CalledProcessError:
         console.info("Docker daemon is not running. Checking if colima is available")
     try:
-        subprocess.run(["devenv", "colima", "start"], check=True)
+        source = find_colima_source()
+        if source is None:
+            console.failure(NO_COLIMA_MESSAGE)
+            raise DockerDaemonNotRunningError
+        start_colima(source)
     except subprocess.CalledProcessError as e:
         console.failure("Failed to start colima")
         raise DockerDaemonNotRunningError from e
