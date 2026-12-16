@@ -3,12 +3,19 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
+import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeAlias
 
 from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.console import Console
+
+_HOST_CHECK_IMAGE = "busybox:1.36.1-musl"
+_NC_TIMEOUT_SECONDS = 3
+_ACCEPT_POLL_SECONDS = 0.2
 
 NO_COLIMA_MESSAGE = (
     "Docker is not running, and devservices found no colima to start. "
@@ -52,8 +59,6 @@ def start_colima(source: ColimaSource) -> None:
         subprocess.run(["devenv", "colima", "start"], check=True)
         return
 
-    # Keep the decisions and new-VM arguments the same as
-    # getsentry/sentry mise-tasks/setup/colima.
     console = Console()
     mise = source.mise
     if _colima_running(mise):
@@ -125,12 +130,57 @@ def _colima_running(mise: str) -> bool:
 
 
 def _colima_healthy(mise: str) -> bool:
+    docker = (mise, "exec", "--", "docker")
     result = subprocess.run(
-        [mise, "exec", "--", "docker", "--context=colima", "version"],
+        [*docker, "--context=colima", "version"],
         capture_output=True,
         text=True,
     )
+    return result.returncode == 0 and container_reaches_host(docker)
+
+
+def container_reaches_host(docker: Sequence[str]) -> bool:
+    """Return whether a container in colima's Docker can open a TCP connection to the host.
+
+    Ported from getsentry/devenv's check_docker_to_host_connectivity, which
+    devenv's colima start runs. `docker` is the command that runs docker.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(_ACCEPT_POLL_SECONDS)
+        port = server.getsockname()[1]
+        done = threading.Event()
+        listener = threading.Thread(target=_accept_until, args=(server, done))
+        listener.start()
+        try:
+            result = subprocess.run(
+                [
+                    *docker,
+                    # Pinned so the result does not depend on the current context.
+                    "--context=colima",
+                    "run",
+                    "--rm",
+                    "--add-host=host.docker.internal:host-gateway",
+                    _HOST_CHECK_IMAGE,
+                    "/bin/sh",
+                    "-c",
+                    f"/bin/echo hi | /bin/nc -w {_NC_TIMEOUT_SECONDS} host.docker.internal {port}",
+                ],
+                capture_output=True,
+                text=True,
+            )
+        finally:
+            done.set()
+            listener.join()
     return result.returncode == 0
+
+
+def _accept_until(server: socket.socket, done: threading.Event) -> None:
+    while not done.is_set():
+        try:
+            conn, _ = server.accept()
+        except TimeoutError:
+            continue
+        conn.close()
 
 
 def _new_vm_args() -> list[str]:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.colima import DevenvColima
 from devservices.utils.colima import MiseColima
+from devservices.utils.colima import container_reaches_host
 from devservices.utils.colima import find_colima_source
 from devservices.utils.colima import start_colima
 
@@ -19,6 +21,7 @@ MISE = "/opt/mise/bin/mise"
 LIST_VMS = [MISE, "exec", "--", "colima", "list", "--json"]
 STATUS = [MISE, "exec", "--", "colima", "status"]
 CHECK_HEALTH = [MISE, "exec", "--", "docker", "--context=colima", "version"]
+REACH_HOST = [MISE, "exec", "--", "docker", "--context=colima", "run"]
 USE_CONTEXT = [MISE, "exec", "--", "docker", "context", "use", "colima"]
 STOP = [MISE, "exec", "--", "colima", "stop", "--force"]
 START_EXISTING = [MISE, "exec", "--", "colima", "start", "--verbose"]
@@ -29,6 +32,8 @@ class FakeRun:
     """Records each subprocess.run argv and answers the queries colima.py makes.
 
     `healthy` answers the `docker --context=colima version` checks in order.
+    `reaches_host` answers the host connectivity checks in order, which only
+    run after a passing version check. Their argv is recorded as REACH_HOST.
     """
 
     def __init__(
@@ -37,14 +42,20 @@ class FakeRun:
         vms: list[dict[str, str]] | None = None,
         running: bool = False,
         healthy: list[bool] | None = None,
+        reaches_host: list[bool] | None = None,
     ) -> None:
         self.mise_which_colima = mise_which_colima
         self.vms = vms or []
         self.running = running
         self.healthy = list(healthy or [])
+        self.reaches_host = reaches_host
         self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str], **_kwargs: object) -> mock.Mock:
+        if args[: len(REACH_HOST)] == REACH_HOST:
+            self.calls.append(REACH_HOST)
+            reaches = True if self.reaches_host is None else self.reaches_host.pop(0)
+            return mock.Mock(returncode=0 if reaches else 1)
         self.calls.append(args)
         if args[1:] == ["which", "colima"]:
             return mock.Mock(returncode=0 if self.mise_which_colima else 1)
@@ -154,6 +165,7 @@ def test_start_colima_mise_creates_vm(machine: Path) -> None:
         ],
         USE_CONTEXT,
         CHECK_HEALTH,
+        REACH_HOST,
     ]
 
 
@@ -161,14 +173,21 @@ def test_start_colima_mise_starts_stopped_vm() -> None:
     fake = FakeRun(vms=[DEFAULT_VM], healthy=[True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
-    assert fake.calls == [STATUS, LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
+    assert fake.calls == [
+        STATUS,
+        LIST_VMS,
+        START_EXISTING,
+        USE_CONTEXT,
+        CHECK_HEALTH,
+        REACH_HOST,
+    ]
 
 
 def test_start_colima_mise_selects_context_of_healthy_vm() -> None:
     fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
-    assert fake.calls == [STATUS, CHECK_HEALTH, USE_CONTEXT]
+    assert fake.calls == [STATUS, CHECK_HEALTH, REACH_HOST, USE_CONTEXT]
 
 
 def test_start_colima_mise_restarts_unhealthy_vm(
@@ -185,6 +204,7 @@ def test_start_colima_mise_restarts_unhealthy_vm(
         START_EXISTING,
         USE_CONTEXT,
         CHECK_HEALTH,
+        REACH_HOST,
     ]
     assert "stopping it before a restart" in capsys.readouterr().out
 
@@ -196,8 +216,16 @@ def test_start_colima_mise_recovers_with_one_restart(
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
     start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
-    assert fake.calls == [STATUS, *start, STOP, *start]
+    assert fake.calls == [STATUS, *start, STOP, *start, REACH_HOST]
     assert "attempting one recovery restart" in capsys.readouterr().out
+
+
+def test_start_colima_mise_restarts_when_container_cannot_reach_host() -> None:
+    fake = FakeRun(vms=[DEFAULT_VM], healthy=[True, True], reaches_host=[False, True])
+    with mock.patch("subprocess.run", fake):
+        start_colima(MiseColima(MISE))
+    start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH, REACH_HOST]
+    assert fake.calls == [STATUS, *start, STOP, *start]
 
 
 def test_start_colima_mise_fails_when_restart_does_not_recover() -> None:
@@ -230,3 +258,49 @@ def test_start_colima_mise_surfaces_colima_failure() -> None:
         pytest.raises(subprocess.CalledProcessError),
     ):
         start_colima(MiseColima(MISE))
+
+
+CONNECTING_DOCKER = """\
+import socket, sys
+port = int(sys.argv[-1].rsplit(" ", 1)[1])
+with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+    conn.sendall(b"hi\\n")
+    conn.settimeout(5)
+    try:
+        received = conn.recv(1)
+    except ConnectionResetError:
+        received = b""
+    sys.exit(0 if received == b"" else 1)
+"""
+
+FAILING_DOCKER = "import sys; sys.exit(125)\n"
+
+
+def _fake_docker(tmp_path: Path, source: str) -> tuple[Path, Path]:
+    """Write a docker executable that logs its argv, then runs source."""
+    log = tmp_path / "argv"
+    script = tmp_path / "docker"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        f"import sys; open({str(log)!r}, 'w').write('\\0'.join(sys.argv[1:]))\n"
+        + source
+    )
+    script.chmod(0o755)
+    return script, log
+
+
+def test_container_reaches_host(tmp_path: Path) -> None:
+    docker, log = _fake_docker(tmp_path, CONNECTING_DOCKER)
+    assert container_reaches_host([str(docker)])
+    assert log.read_text().split("\0")[:5] == [
+        "--context=colima",
+        "run",
+        "--rm",
+        "--add-host=host.docker.internal:host-gateway",
+        "busybox:1.36.1-musl",
+    ]
+
+
+def test_container_cannot_reach_host(tmp_path: Path) -> None:
+    docker, _ = _fake_docker(tmp_path, FAILING_DOCKER)
+    assert not container_reaches_host([str(docker)])
