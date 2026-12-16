@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import TypeVar
-
-T = TypeVar("T")
 
 
-def retry(
+def retry[T](
     fn: Callable[[], T],
     *,
     retries: int = 3,
