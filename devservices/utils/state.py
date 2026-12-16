@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from dataclasses import dataclass
 from enum import Enum
 from enum import StrEnum
 from typing import Literal
 
+from devservices.configs.service_config import default_config_path
 from devservices.constants import DEVSERVICES_LOCAL_DIR
 from devservices.constants import STATE_DB_FILE
+from devservices.utils.legacy_coderoot import find_repos_in_devenv_coderoot
+
+# Version 1 adds service_repos. Stored in SQLite's user_version.
+SCHEMA_VERSION = 1
 
 
 class ServiceRuntime(StrEnum):
@@ -19,6 +25,15 @@ class StateTables(Enum):
     STARTED_SERVICES = "started_services"
     STARTING_SERVICES = "starting_services"
     SERVICE_RUNTIME = "service_runtime"
+    SERVICE_REPOS = "service_repos"
+
+
+@dataclass(frozen=True)
+class ServiceRepo:
+    """Where a service was last started or toggled from."""
+
+    repo_path: str
+    config_path: str
 
 
 class State:
@@ -68,7 +83,47 @@ class State:
             )
         """
         )
+
+        # The repository and config file each service was last started or
+        # toggled from. It outlives the service's started and runtime rows, so
+        # commands can name the service from anywhere.
+        cursor.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {StateTables.SERVICE_REPOS.value} (
+                service_name TEXT PRIMARY KEY COLLATE NOCASE,
+                repo_path TEXT NOT NULL,
+                config_path TEXT NOT NULL
+            )
+        """
+        )
+        (schema_version,) = cursor.execute("PRAGMA user_version").fetchone()
+        if schema_version < SCHEMA_VERSION:
+            self._backfill_service_repos()
+            cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    def _backfill_service_repos(self) -> None:
+        # Legacy: rows from before schema version 1 have no recorded
+        # repository. Record the ones that devenv's coderoot still has.
+        cursor = self.conn.cursor()
+        cursor.execute(
+            f"""
+            SELECT service_name FROM {StateTables.STARTED_SERVICES.value}
+            UNION SELECT service_name FROM {StateTables.STARTING_SERVICES.value}
+            UNION SELECT service_name FROM {StateTables.SERVICE_RUNTIME.value}
+            EXCEPT SELECT service_name FROM {StateTables.SERVICE_REPOS.value}
+        """
+        )
+        names = [str(row[0]) for row in cursor.fetchall()]
+        if not names:
+            return
+        for service_name, repo_path in find_repos_in_devenv_coderoot(names).items():
+            cursor.execute(
+                f"""
+                INSERT INTO {StateTables.SERVICE_REPOS.value} (service_name, repo_path, config_path) VALUES (?, ?, ?)
+            """,
+                (service_name, repo_path, default_config_path(repo_path)),
+            )
 
     def update_service_entry(
         self,
@@ -174,6 +229,47 @@ class State:
         )
         return [row[0] for row in cursor.fetchall()]
 
+    def get_service_repo(self, service_name: str) -> ServiceRepo | None:
+        """Return where a service was recorded, matching its name case-insensitively."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            f"""
+            SELECT repo_path, config_path FROM {StateTables.SERVICE_REPOS.value}
+            WHERE service_name = ?
+        """,
+            (service_name,),
+        )
+        result = cursor.fetchone()
+        if result is None:
+            return None
+        return ServiceRepo(repo_path=str(result[0]), config_path=str(result[1]))
+
+    def get_service_repos(self) -> dict[str, ServiceRepo]:
+        """Return where each recorded service was recorded, by service name."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            f"""
+            SELECT service_name, repo_path, config_path FROM {StateTables.SERVICE_REPOS.value}
+        """
+        )
+        return {
+            str(row[0]): ServiceRepo(repo_path=str(row[1]), config_path=str(row[2]))
+            for row in cursor.fetchall()
+        }
+
+    def update_service_repo(
+        self, service_name: str, repo_path: str, config_path: str
+    ) -> None:
+        """Record the repository and config file a service runs from."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            f"""
+            INSERT OR REPLACE INTO {StateTables.SERVICE_REPOS.value} (service_name, repo_path, config_path) VALUES (?, ?, ?)
+        """,
+            (service_name, repo_path, config_path),
+        )
+        self.conn.commit()
+
     def remove_stale_service_entry(self, service_name: str) -> None:
         """Remove a service from all state tables.
 
@@ -188,6 +284,7 @@ class State:
         """,
             (service_name,),
         )
+        self.remove_service_entry(service_name, StateTables.SERVICE_REPOS)
         self.conn.commit()
 
     def clear_state(self) -> None:
@@ -205,6 +302,11 @@ class State:
         cursor.execute(
             f"""
             DELETE FROM {StateTables.SERVICE_RUNTIME.value}
+        """
+        )
+        cursor.execute(
+            f"""
+            DELETE FROM {StateTables.SERVICE_REPOS.value}
         """
         )
         self.conn.commit()

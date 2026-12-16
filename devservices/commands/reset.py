@@ -19,8 +19,9 @@ from devservices.utils.docker import get_matching_containers
 from devservices.utils.docker import get_volumes_for_containers
 from devservices.utils.docker import remove_docker_resources
 from devservices.utils.docker import stop_containers
-from devservices.utils.services import find_matching_service
+from devservices.utils.services import find_service_by_name
 from devservices.utils.services import get_active_service_names
+from devservices.utils.services import unresolved_service_message
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 
@@ -72,7 +73,10 @@ def reset(args: Namespace) -> None:
 
     # TODO: We should add threading here to speed up the process
     for active_service_name in active_service_names:
-        active_service = find_matching_service(active_service_name)
+        active_service = find_service_by_name(active_service_name)
+        if active_service is None:
+            console.warning(unresolved_service_message(active_service_name))
+            continue
         starting_active_modes = state.get_active_modes_for_service(
             active_service_name, StateTables.STARTING_SERVICES
         )

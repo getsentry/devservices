@@ -35,7 +35,9 @@ from devservices.utils.docker_compose import get_docker_compose_commands_to_run
 from devservices.utils.docker_compose import run_cmd
 from devservices.utils.services import Service
 from devservices.utils.services import find_matching_service
+from devservices.utils.services import find_service_by_name
 from devservices.utils.services import get_active_service_names
+from devservices.utils.services import unresolved_service_message
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
@@ -283,7 +285,11 @@ def _get_dependent_service(
     state: State,
 ) -> str | None:
     for other_started_service in other_started_services:
-        other_service = find_matching_service(other_started_service)
+        other_service = find_service_by_name(other_started_service)
+        if other_service is None:
+            # It may depend on the service, so keep the service running.
+            Console().warning(unresolved_service_message(other_started_service))
+            return other_started_service
         other_service_active_starting_modes = state.get_active_modes_for_service(
             other_service.name, StateTables.STARTING_SERVICES
         )
