@@ -56,6 +56,12 @@ sentry_sdk_major_version = int(SENTRY_SDK_VERSION.split(".")[0])
 
 error_trace_ids = set()
 
+# Commands that run docker. The others only read configs and state, or run
+# supervisor programs, so they work while Docker is down.
+DOCKER_COMMANDS = frozenset(
+    {"up", "down", "status", "logs", "purge", "reset", "toggle"}
+)
+
 
 def before_send_error(event: Event, hint: Hint) -> Event:
     """Gets the trace_id from the errors we care about.
@@ -136,16 +142,6 @@ def cleanup() -> None:
 def main() -> None:
     console = Console()
     set_tag("devservices_version", current_version)
-    try:
-        check_docker_compose_version()
-    except DockerDaemonNotRunningError as e:
-        capture_exception(e, level="info")
-        console.failure(str(e))
-        exit(1)
-    except DockerComposeInstallationError as e:
-        capture_exception(e, level="info")
-        console.failure("Failed to ensure docker compose is installed and up-to-date")
-        exit(1)
     parser = argparse.ArgumentParser(
         prog="devservices",
         description="CLI tool for managing service dependencies.",
@@ -175,6 +171,20 @@ def main() -> None:
     reset.add_parser(subparsers)
 
     args = parser.parse_args()
+
+    if args.command in DOCKER_COMMANDS:
+        try:
+            check_docker_compose_version()
+        except DockerDaemonNotRunningError as e:
+            capture_exception(e, level="info")
+            console.failure(str(e))
+            exit(1)
+        except DockerComposeInstallationError as e:
+            capture_exception(e, level="info")
+            console.failure(
+                "Failed to ensure docker compose is installed and up-to-date"
+            )
+            exit(1)
 
     if "debug" in args and args.debug:
         logger = logging.getLogger(LOGGER_NAME)
