@@ -6,8 +6,11 @@ import getpass
 import logging
 import os
 import platform
+import signal
+import sys
 from importlib import metadata
 from typing import Any
+from typing import NoReturn
 
 from sentry_sdk import VERSION as SENTRY_SDK_VERSION
 from sentry_sdk import capture_exception
@@ -246,7 +249,7 @@ def main() -> None:
                         f"{e}. Remove one of these dependencies from its devservices config."
                     )
                 exc = SystemExit(1)
-            except BaseException as e:
+            except BaseException as e:  # noqa: BLE001 re-raised after the span records its status
                 exc = e
 
             if span.trace_id in error_trace_ids:
@@ -254,10 +257,21 @@ def main() -> None:
             else:
                 span.status = "ok"
 
+        if isinstance(exc, KeyboardInterrupt):
+            _die_by_sigint()
         if exc is not None:
             raise exc
     else:
         parser.print_help()
+
+
+def _die_by_sigint() -> NoReturn:
+    """Exit by SIGINT, so a parent shell or loop sees the interrupt instead of a failure."""
+    sys.stderr.write("Interrupted\n")
+    flush()
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGINT)
+    raise KeyboardInterrupt
 
 
 if __name__ == "__main__":
