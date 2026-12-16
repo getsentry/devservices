@@ -51,6 +51,13 @@ class DockerDaemonNotRunningError(Exception):
         return "Unable to connect to the docker daemon. Is the docker daemon running?"
 
 
+class ColimaUnhealthyError(Exception):
+    """Raised when colima is unhealthy after one recovery restart."""
+
+    def __str__(self) -> str:
+        return "colima is still unhealthy after a restart; ask for help in #discuss-dev-infra"
+
+
 class DockerComposeInstallationError(BinaryInstallError):
     """Raised when the Docker Compose installation fails."""
 

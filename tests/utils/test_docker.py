@@ -12,6 +12,7 @@ from devservices.constants import DOCKER_NETWORK_NAME
 from devservices.constants import HEALTHCHECK_INTERVAL
 from devservices.constants import HEALTHCHECK_TIMEOUT
 from devservices.constants import Color
+from devservices.exceptions import ColimaUnhealthyError
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
@@ -65,6 +66,23 @@ def test_check_docker_daemon_running_error(
         capsys.readouterr().out
         == f"Docker daemon is not running. Checking if colima is available\n{Color.RED}Failed to start colima{Color.RESET}\n"
     )
+
+
+@mock.patch("devservices.utils.docker.start_colima", side_effect=ColimaUnhealthyError())
+@mock.patch(
+    "devservices.utils.docker.find_colima_source", return_value=MiseColima("/bin/mise")
+)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_unhealthy_colima(
+    mock_run: mock.Mock,
+    _mock_find_colima_source: mock.Mock,
+    _mock_start_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
+    with pytest.raises(DockerDaemonNotRunningError):
+        check_docker_daemon_running()
+    assert "#discuss-dev-infra" in capsys.readouterr().out
 
 
 @mock.patch("devservices.utils.docker.start_colima")

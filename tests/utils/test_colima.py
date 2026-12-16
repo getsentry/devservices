@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 
+from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.colima import DevenvColima
 from devservices.utils.colima import MiseColima
 from devservices.utils.colima import find_colima_source
@@ -16,24 +17,31 @@ from devservices.utils.colima import start_colima
 
 MISE = "/opt/mise/bin/mise"
 LIST_VMS = [MISE, "exec", "--", "colima", "list", "--json"]
-CHECK_CONTEXT = [MISE, "exec", "--", "docker", "--context=colima", "version"]
+STATUS = [MISE, "exec", "--", "colima", "status"]
+CHECK_HEALTH = [MISE, "exec", "--", "docker", "--context=colima", "version"]
 USE_CONTEXT = [MISE, "exec", "--", "docker", "context", "use", "colima"]
 STOP = [MISE, "exec", "--", "colima", "stop", "--force"]
 START_EXISTING = [MISE, "exec", "--", "colima", "start", "--verbose"]
+DEFAULT_VM = {"name": "default", "status": "Stopped"}
 
 
 class FakeRun:
-    """Records each subprocess.run argv and answers the queries colima.py makes."""
+    """Records each subprocess.run argv and answers the queries colima.py makes.
+
+    `healthy` answers the `docker --context=colima version` checks in order.
+    """
 
     def __init__(
         self,
         mise_which_colima: bool = False,
         vms: list[dict[str, str]] | None = None,
-        colima_context_works: bool = False,
+        running: bool = False,
+        healthy: list[bool] | None = None,
     ) -> None:
         self.mise_which_colima = mise_which_colima
         self.vms = vms or []
-        self.colima_context_works = colima_context_works
+        self.running = running
+        self.healthy = list(healthy or [])
         self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str], **_kwargs: object) -> mock.Mock:
@@ -43,8 +51,10 @@ class FakeRun:
         if args == LIST_VMS:
             stdout = "".join(json.dumps(vm) + "\n" for vm in self.vms)
             return mock.Mock(returncode=0, stdout=stdout)
-        if args == CHECK_CONTEXT:
-            return mock.Mock(returncode=0 if self.colima_context_works else 1)
+        if args == STATUS:
+            return mock.Mock(returncode=0 if self.running else 1)
+        if args == CHECK_HEALTH:
+            return mock.Mock(returncode=0 if self.healthy.pop(0) else 1)
         return mock.Mock(returncode=0, stdout="")
 
 
@@ -112,10 +122,11 @@ def test_start_colima_devenv() -> None:
 
 
 def test_start_colima_mise_creates_vm(machine: Path) -> None:
-    fake = FakeRun(vms=[{"name": "other", "status": "Stopped"}])
+    fake = FakeRun(vms=[{"name": "other", "status": "Stopped"}], healthy=[True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
     assert fake.calls == [
+        STATUS,
         LIST_VMS,
         [
             MISE,
@@ -142,41 +153,66 @@ def test_start_colima_mise_creates_vm(machine: Path) -> None:
             "virtiofs",
         ],
         USE_CONTEXT,
+        CHECK_HEALTH,
     ]
 
 
 def test_start_colima_mise_starts_stopped_vm() -> None:
-    fake = FakeRun(vms=[{"name": "default", "status": "Stopped"}])
+    fake = FakeRun(vms=[DEFAULT_VM], healthy=[True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
-    assert fake.calls == [LIST_VMS, START_EXISTING, USE_CONTEXT]
+    assert fake.calls == [STATUS, LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
 
 
 def test_start_colima_mise_selects_context_of_healthy_vm() -> None:
-    fake = FakeRun(
-        vms=[{"name": "default", "status": "Running"}], colima_context_works=True
-    )
+    fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
-    assert fake.calls == [LIST_VMS, CHECK_CONTEXT, USE_CONTEXT]
+    assert fake.calls == [STATUS, CHECK_HEALTH, USE_CONTEXT]
 
 
 def test_start_colima_mise_restarts_unhealthy_vm(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    fake = FakeRun(
-        vms=[{"name": "default", "status": "Running"}], colima_context_works=False
-    )
+    fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[False, True])
     with mock.patch("subprocess.run", fake):
         start_colima(MiseColima(MISE))
-    assert fake.calls == [LIST_VMS, CHECK_CONTEXT, STOP, START_EXISTING, USE_CONTEXT]
-    assert "colima seems unhealthy" in capsys.readouterr().out
+    assert fake.calls == [
+        STATUS,
+        CHECK_HEALTH,
+        STOP,
+        LIST_VMS,
+        START_EXISTING,
+        USE_CONTEXT,
+        CHECK_HEALTH,
+    ]
+    assert "stopping it before a restart" in capsys.readouterr().out
+
+
+def test_start_colima_mise_recovers_with_one_restart(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeRun(vms=[DEFAULT_VM], healthy=[False, True])
+    with mock.patch("subprocess.run", fake):
+        start_colima(MiseColima(MISE))
+    start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
+    assert fake.calls == [STATUS, *start, STOP, *start]
+    assert "attempting one recovery restart" in capsys.readouterr().out
+
+
+def test_start_colima_mise_fails_when_restart_does_not_recover() -> None:
+    fake = FakeRun(vms=[DEFAULT_VM], healthy=[False, False])
+    with mock.patch("subprocess.run", fake), pytest.raises(ColimaUnhealthyError):
+        start_colima(MiseColima(MISE))
+    start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
+    assert fake.calls == [STATUS, *start, STOP, *start]
 
 
 def test_start_colima_mise_rejects_unexpected_vm_list() -> None:
     with (
         mock.patch(
-            "subprocess.run", return_value=mock.Mock(returncode=0, stdout="[]\n")
+            "subprocess.run",
+            side_effect=lambda args, **_: mock.Mock(returncode=1, stdout="[]\n"),
         ),
         pytest.raises(ValueError),
     ):
@@ -184,10 +220,13 @@ def test_start_colima_mise_rejects_unexpected_vm_list() -> None:
 
 
 def test_start_colima_mise_surfaces_colima_failure() -> None:
+    def run(args: list[str], **_kwargs: object) -> mock.Mock:
+        if args == LIST_VMS:
+            raise subprocess.CalledProcessError(1, args)
+        return mock.Mock(returncode=1, stdout="")
+
     with (
-        mock.patch(
-            "subprocess.run", side_effect=subprocess.CalledProcessError(1, LIST_VMS)
-        ),
+        mock.patch("subprocess.run", side_effect=run),
         pytest.raises(subprocess.CalledProcessError),
     ):
         start_colima(MiseColima(MISE))

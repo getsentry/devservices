@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import TypeAlias
 
+from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.console import Console
 
 NO_COLIMA_MESSAGE = (
@@ -42,7 +43,11 @@ def find_colima_source() -> ColimaSource | None:
 
 
 def start_colima(source: ColimaSource) -> None:
-    """Start colima and select its docker context. Raises subprocess.CalledProcessError on failure."""
+    """Start colima and select its docker context.
+
+    Raises subprocess.CalledProcessError when a command fails, and
+    ColimaUnhealthyError when colima is unhealthy after one recovery restart.
+    """
     if isinstance(source, DevenvColima):
         subprocess.run(["devenv", "colima", "start"], check=True)
         return
@@ -50,18 +55,23 @@ def start_colima(source: ColimaSource) -> None:
     # Keep the decisions and new-VM arguments the same as
     # getsentry/sentry mise-tasks/setup/colima.
     console = Console()
-    status = _default_vm_status(source.mise)
-    if status == "Running":
-        if _colima_context_works(source.mise):
-            _mise_exec(source.mise, "docker", "context", "use", "colima")
+    mise = source.mise
+    if _colima_running(mise):
+        if _colima_healthy(mise):
+            _mise_exec(mise, "docker", "context", "use", "colima")
             return
         console.info("colima seems unhealthy, stopping it before a restart")
-        _mise_exec(source.mise, "colima", "stop", "--force")
-    if status is None:
-        _mise_exec(source.mise, "colima", "start", "--verbose", *_new_vm_args())
-    else:
-        _mise_exec(source.mise, "colima", "start", "--verbose")
-    _mise_exec(source.mise, "docker", "context", "use", "colima")
+        _mise_exec(mise, "colima", "stop", "--force")
+
+    _start_default_vm(mise)
+    if _colima_healthy(mise):
+        return
+
+    console.info("colima seems unhealthy, attempting one recovery restart")
+    _mise_exec(mise, "colima", "stop", "--force")
+    _start_default_vm(mise)
+    if not _colima_healthy(mise):
+        raise ColimaUnhealthyError
 
 
 def _mise_resolving_colima() -> str | None:
@@ -81,8 +91,17 @@ def _mise_resolving_colima() -> str | None:
     return None
 
 
-def _default_vm_status(mise: str) -> str | None:
-    """Return the status of colima's default VM, or None if it does not exist."""
+def _start_default_vm(mise: str) -> None:
+    if _default_vm_exists(mise):
+        # colima start saves its flags to the VM's config, so flags would
+        # overwrite settings changed since, such as with colima start --edit.
+        _mise_exec(mise, "colima", "start", "--verbose")
+    else:
+        _mise_exec(mise, "colima", "start", "--verbose", *_new_vm_args())
+    _mise_exec(mise, "docker", "context", "use", "colima")
+
+
+def _default_vm_exists(mise: str) -> bool:
     result = subprocess.run(
         [mise, "exec", "--", "colima", "list", "--json"],
         capture_output=True,
@@ -94,14 +113,18 @@ def _default_vm_status(mise: str) -> str | None:
         if not isinstance(instance, dict):
             raise ValueError(f"Unexpected `colima list --json` output: {line}")
         if instance.get("name") == "default":
-            status = instance.get("status")
-            if not isinstance(status, str):
-                raise ValueError(f"Unexpected `colima list --json` output: {line}")
-            return status
-    return None
+            return True
+    return False
 
 
-def _colima_context_works(mise: str) -> bool:
+def _colima_running(mise: str) -> bool:
+    result = subprocess.run(
+        [mise, "exec", "--", "colima", "status"], capture_output=True, text=True
+    )
+    return result.returncode == 0
+
+
+def _colima_healthy(mise: str) -> bool:
     result = subprocess.run(
         [mise, "exec", "--", "docker", "--context=colima", "version"],
         capture_output=True,

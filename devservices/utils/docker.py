@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from devservices.constants import HEALTHCHECK_INTERVAL
 from devservices.constants import HEALTHCHECK_TIMEOUT
+from devservices.exceptions import ColimaUnhealthyError
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
@@ -44,6 +45,9 @@ def check_docker_daemon_running() -> None:
             console.failure(NO_COLIMA_MESSAGE)
             raise DockerDaemonNotRunningError
         start_colima(source)
+    except ColimaUnhealthyError as e:
+        console.failure(str(e))
+        raise DockerDaemonNotRunningError from e
     except subprocess.CalledProcessError as e:
         console.failure("Failed to start colima")
         raise DockerDaemonNotRunningError from e
