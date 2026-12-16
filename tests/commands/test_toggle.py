@@ -46,15 +46,11 @@ from testing.utils import url_dispatch
 def test_toggle_config_not_found(
     mock_find_matching_service: mock.Mock,
     capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
 ) -> None:
     mock_find_matching_service.side_effect = ConfigNotFoundError("Config not found")
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        toggle(
-            Namespace(
-                service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value
-            )
-        )
+    toggle(
+        Namespace(service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value)
+    )
 
     mock_find_matching_service.assert_called_once_with(None, config_path=None)
     captured = capsys.readouterr()
@@ -65,12 +61,10 @@ def test_toggle_config_not_found(
 def test_toggle_config_error(
     mock_find_matching_service: mock.Mock,
     capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
 ) -> None:
     mock_find_matching_service.side_effect = ConfigParseError("Config parse error")
     with (
         pytest.raises(SystemExit),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         toggle(
             Namespace(
@@ -87,15 +81,11 @@ def test_toggle_config_error(
 def test_toggle_service_not_found(
     mock_find_matching_service: mock.Mock,
     capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
 ) -> None:
     mock_find_matching_service.side_effect = ServiceNotFoundError("Service not found")
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        toggle(
-            Namespace(
-                service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value
-            )
-        )
+    toggle(
+        Namespace(service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value)
+    )
 
     mock_find_matching_service.assert_called_once_with(None, config_path=None)
     captured = capsys.readouterr()
@@ -106,124 +96,108 @@ def test_toggle_nothing_running(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        with mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ):
-            config = {
-                "x-sentry-service-config": {
-                    "version": 0.1,
-                    "service_name": "example-service",
-                    "dependencies": {
-                        "redis": {"description": "Redis"},
-                        "clickhouse": {"description": "Clickhouse"},
-                    },
-                    "modes": {"default": ["redis", "clickhouse"]},
-                },
-                "services": {
-                    "redis": {"image": "redis:6.2.14-alpine"},
-                    "clickhouse": {
-                        "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                    },
-                },
-            }
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
 
-            service_path = tmp_path / "example-service"
-            create_config_file(service_path, config)
-            os.chdir(service_path)
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
 
-        state = State()
+    state = State()
 
-        toggle(
-            Namespace(
-                service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value
-            )
+    toggle(
+        Namespace(service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value)
+    )
+
+    assert state.get_service_runtime("example-service") == ServiceRuntime.LOCAL
+    assert state.get_service_repo("example-service") == ServiceRepo(
+        str(service_path), str(service_path / "devservices" / "config.yml")
+    )
+
+    captured = capsys.readouterr()
+
+    assert (
+        f"example-service is now running in {ServiceRuntime.LOCAL.value} runtime"
+        in captured.out.strip()
+    )
+
+    toggle(
+        Namespace(
+            service_name=None,
+            debug=False,
+            runtime=ServiceRuntime.CONTAINERIZED.value,
         )
+    )
 
-        assert state.get_service_runtime("example-service") == ServiceRuntime.LOCAL
-        assert state.get_service_repo("example-service") == ServiceRepo(
-            str(service_path), str(service_path / "devservices" / "config.yml")
-        )
+    assert state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
 
-        captured = capsys.readouterr()
+    captured = capsys.readouterr()
 
-        assert (
-            f"example-service is now running in {ServiceRuntime.LOCAL.value} runtime"
-            in captured.out.strip()
-        )
-
-        toggle(
-            Namespace(
-                service_name=None,
-                debug=False,
-                runtime=ServiceRuntime.CONTAINERIZED.value,
-            )
-        )
-
-        assert (
-            state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
-        )
-
-        captured = capsys.readouterr()
-
-        assert (
-            f"example-service is now running in {ServiceRuntime.CONTAINERIZED.value} runtime"
-            in captured.out.strip()
-        )
+    assert (
+        f"example-service is now running in {ServiceRuntime.CONTAINERIZED.value} runtime"
+        in captured.out.strip()
+    )
 
 
 def test_toggle_nothing_running_same_runtime(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        with mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ):
-            config = {
-                "x-sentry-service-config": {
-                    "version": 0.1,
-                    "service_name": "example-service",
-                    "dependencies": {
-                        "redis": {"description": "Redis"},
-                        "clickhouse": {"description": "Clickhouse"},
-                    },
-                    "modes": {"default": ["redis", "clickhouse"]},
-                },
-                "services": {
-                    "redis": {"image": "redis:6.2.14-alpine"},
-                    "clickhouse": {
-                        "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                    },
-                },
-            }
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
 
-            service_path = tmp_path / "example-service"
-            create_config_file(service_path, config)
-            os.chdir(service_path)
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
 
-        state = State()
+    state = State()
 
-        toggle(
-            Namespace(
-                service_name=None,
-                debug=False,
-                runtime=ServiceRuntime.CONTAINERIZED.value,
-            )
+    toggle(
+        Namespace(
+            service_name=None,
+            debug=False,
+            runtime=ServiceRuntime.CONTAINERIZED.value,
         )
+    )
 
-        assert (
-            state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
-        )
+    assert state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
 
-        captured = capsys.readouterr()
+    captured = capsys.readouterr()
 
-        assert (
-            f"example-service is already running in {ServiceRuntime.CONTAINERIZED.value} runtime"
-            in captured.out.strip()
-        )
+    assert (
+        f"example-service is already running in {ServiceRuntime.CONTAINERIZED.value} runtime"
+        in captured.out.strip()
+    )
 
 
 @mock.patch("devservices.commands.toggle.up")
@@ -233,170 +207,159 @@ def test_toggle_dependent_service_running(
     mock_up: mock.Mock,
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    example_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    example_service_path = tmp_path / "code" / "example-service"
+    create_config_file(example_service_path, example_config)
+    record_service_repo("example-service", str(example_service_path))
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "example-service": {
+                    "description": "Example service",
+                    "remote": {
+                        "repo_name": "example-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/example-service",
+                    },
+                },
+            },
+            "modes": {"default": ["redis", "example-service"]},
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+    record_service_repo("other-service", str(other_service_path))
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=url_dispatch(
+            {
+                "redis": make_zip_bytes(redis_config),
+                "example-service": make_zip_bytes(example_config),
+            }
         ),
     ):
-        redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "redis",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        example_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        example_service_path = tmp_path / "code" / "example-service"
-        create_config_file(example_service_path, example_config)
-        record_service_repo("example-service", str(example_service_path))
-
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "example-service": {
-                        "description": "Example service",
-                        "remote": {
-                            "repo_name": "example-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/example-service",
-                        },
-                    },
-                },
-                "modes": {"default": ["redis", "example-service"]},
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
-        record_service_repo("other-service", str(other_service_path))
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=url_dispatch(
-                {
-                    "redis": make_zip_bytes(redis_config),
-                    "example-service": make_zip_bytes(example_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(
-                Service(
-                    name="other-service",
-                    repo_path=str(other_service_path),
-                    config=ServiceConfig(
-                        version=0.1,
-                        service_name="other-service",
-                        dependencies={
-                            "redis": Dependency(
-                                description="Redis",
-                                remote=RemoteConfig(
-                                    repo_name="redis",
-                                    repo_link="https://github.com/getsentry/redis",
-                                    branch="main",
-                                    mode="default",
-                                ),
-                                dependency_type=DependencyType.SERVICE,
+        install_and_verify_dependencies(
+            Service(
+                name="other-service",
+                repo_path=str(other_service_path),
+                config=ServiceConfig(
+                    version=0.1,
+                    service_name="other-service",
+                    dependencies={
+                        "redis": Dependency(
+                            description="Redis",
+                            remote=RemoteConfig(
+                                repo_name="redis",
+                                repo_link="https://github.com/getsentry/redis",
+                                branch="main",
+                                mode="default",
                             ),
-                            "example-service": Dependency(
-                                description="Example service",
-                                remote=RemoteConfig(
-                                    repo_name="example-service",
-                                    repo_link="https://github.com/getsentry/example-service",
-                                    branch="main",
-                                    mode="default",
-                                ),
-                                dependency_type=DependencyType.SERVICE,
+                            dependency_type=DependencyType.SERVICE,
+                        ),
+                        "example-service": Dependency(
+                            description="Example service",
+                            remote=RemoteConfig(
+                                repo_name="example-service",
+                                repo_link="https://github.com/getsentry/example-service",
+                                branch="main",
+                                mode="default",
                             ),
-                        },
-                        modes={"default": ["redis", "example-service"]},
-                    ),
-                )
-            )
-
-        os.chdir(example_service_path)
-
-        state = State()
-        state.update_service_entry(
-            "other-service", "default", StateTables.STARTED_SERVICES
-        )
-
-        toggle(
-            Namespace(
-                service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value
-            )
-        )
-
-        assert state.get_service_runtime("example-service") == ServiceRuntime.LOCAL
-
-        mock_bring_down_dependency.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{example_service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "stop",
-                    "clickhouse",
-                ],
-                project_name="example-service",
-                config_path=str(
-                    example_service_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME
+                            dependency_type=DependencyType.SERVICE,
+                        ),
+                    },
+                    modes={"default": ["redis", "example-service"]},
                 ),
-                services=["clickhouse"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        mock_up.assert_called_once_with(
-            Namespace(
-                service_name="example-service",
-                mode="default",
-                exclude_local=False,
             )
         )
+
+    os.chdir(example_service_path)
+
+    state = State()
+    state.update_service_entry("other-service", "default", StateTables.STARTED_SERVICES)
+
+    toggle(
+        Namespace(service_name=None, debug=False, runtime=ServiceRuntime.LOCAL.value)
+    )
+
+    assert state.get_service_runtime("example-service") == ServiceRuntime.LOCAL
+
+    mock_bring_down_dependency.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
+                "docker",
+                "compose",
+                "-p",
+                "example-service",
+                "-f",
+                f"{example_service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                "stop",
+                "clickhouse",
+            ],
+            project_name="example-service",
+            config_path=str(
+                example_service_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME
+            ),
+            services=["clickhouse"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
+
+    mock_up.assert_called_once_with(
+        Namespace(
+            service_name="example-service",
+            mode="default",
+            exclude_local=False,
+        )
+    )
 
 
 @mock.patch("devservices.commands.toggle.find_matching_service")
@@ -407,10 +370,31 @@ def test_toggle_to_local_runtime_no_runtime_specified(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        mock_find_matching_service.return_value = Service(
+    mock_find_matching_service.return_value = Service(
+        name="example-service",
+        repo_path=str(tmp_path / "example-service"),
+        config=ServiceConfig(
+            version=0.1,
+            service_name="example-service",
+            dependencies={
+                "clickhouse": Dependency(
+                    description="Clickhouse",
+                    remote=None,
+                    dependency_type=DependencyType.COMPOSE,
+                ),
+            },
+            modes={"default": ["clickhouse"]},
+        ),
+    )
+
+    # Even though containerized is the default, we want to be safe and set it explicitly
+    state = State()
+    state.update_service_runtime("example-service", ServiceRuntime.CONTAINERIZED)
+
+    toggle(Namespace(service_name="example-service", debug=False, runtime=None))
+
+    mock_handle_transition_to_local_runtime.assert_called_once_with(
+        Service(
             name="example-service",
             repo_path=str(tmp_path / "example-service"),
             config=ServiceConfig(
@@ -426,31 +410,7 @@ def test_toggle_to_local_runtime_no_runtime_specified(
                 modes={"default": ["clickhouse"]},
             ),
         )
-
-        # Even though containerized is the default, we want to be safe and set it explicitly
-        state = State()
-        state.update_service_runtime("example-service", ServiceRuntime.CONTAINERIZED)
-
-        toggle(Namespace(service_name="example-service", debug=False, runtime=None))
-
-        mock_handle_transition_to_local_runtime.assert_called_once_with(
-            Service(
-                name="example-service",
-                repo_path=str(tmp_path / "example-service"),
-                config=ServiceConfig(
-                    version=0.1,
-                    service_name="example-service",
-                    dependencies={
-                        "clickhouse": Dependency(
-                            description="Clickhouse",
-                            remote=None,
-                            dependency_type=DependencyType.COMPOSE,
-                        ),
-                    },
-                    modes={"default": ["clickhouse"]},
-                ),
-            )
-        )
+    )
 
 
 @mock.patch("devservices.commands.toggle.find_matching_service")
@@ -461,10 +421,37 @@ def test_toggle_cannot_toggle_non_remote_service(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        mock_find_matching_service.return_value = Service(
+    mock_find_matching_service.return_value = Service(
+        name="example-service",
+        repo_path=str(tmp_path / "example-service"),
+        config=ServiceConfig(
+            version=0.1,
+            service_name="example-service",
+            dependencies={
+                "clickhouse": Dependency(
+                    description="Clickhouse",
+                    remote=None,
+                    dependency_type=DependencyType.COMPOSE,
+                ),
+            },
+            modes={"default": ["clickhouse"]},
+        ),
+    )
+    mock_handle_transition_to_local_runtime.side_effect = (
+        CannotToggleNonRemoteServiceError("example-service")
+    )
+
+    with pytest.raises(SystemExit):
+        toggle(
+            Namespace(
+                service_name="example-service",
+                debug=False,
+                runtime=ServiceRuntime.LOCAL.value,
+            )
+        )
+
+    mock_handle_transition_to_local_runtime.assert_called_once_with(
+        Service(
             name="example-service",
             repo_path=str(tmp_path / "example-service"),
             config=ServiceConfig(
@@ -480,44 +467,14 @@ def test_toggle_cannot_toggle_non_remote_service(
                 modes={"default": ["clickhouse"]},
             ),
         )
-        mock_handle_transition_to_local_runtime.side_effect = (
-            CannotToggleNonRemoteServiceError("example-service")
-        )
+    )
 
-        with pytest.raises(SystemExit):
-            toggle(
-                Namespace(
-                    service_name="example-service",
-                    debug=False,
-                    runtime=ServiceRuntime.LOCAL.value,
-                )
-            )
+    captured = capsys.readouterr()
 
-        mock_handle_transition_to_local_runtime.assert_called_once_with(
-            Service(
-                name="example-service",
-                repo_path=str(tmp_path / "example-service"),
-                config=ServiceConfig(
-                    version=0.1,
-                    service_name="example-service",
-                    dependencies={
-                        "clickhouse": Dependency(
-                            description="Clickhouse",
-                            remote=None,
-                            dependency_type=DependencyType.COMPOSE,
-                        ),
-                    },
-                    modes={"default": ["clickhouse"]},
-                ),
-            )
-        )
-
-        captured = capsys.readouterr()
-
-        assert (
-            "Cannot toggle example-service because it is not a remote service. This is likely because of a naming conflict."
-            in captured.out.strip()
-        )
+    assert (
+        "Cannot toggle example-service because it is not a remote service. This is likely because of a naming conflict."
+        in captured.out.strip()
+    )
 
 
 def test_handle_transition_to_local_runtime_currently_running_standalone(
@@ -525,7 +482,6 @@ def test_handle_transition_to_local_runtime_currently_running_standalone(
     tmp_path: Path,
 ) -> None:
     with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
         mock.patch(
             "devservices.commands.toggle.get_active_service_names",
             return_value={"example-service"},
@@ -569,55 +525,71 @@ def test_handle_transition_to_local_runtime_currently_running_standalone(
 def test_handle_transition_to_local_runtime_naming_conflict(
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-    ):
-        other_repo_path = create_mock_git_repo("blank_repo", tmp_path / "other")
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "example-service": {"description": "Example service"},
+    other_repo_path = create_mock_git_repo("blank_repo", tmp_path / "other")
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "example-service": {"description": "Example service"},
+            },
+            "modes": {"default": ["example-service"]},
+        },
+        "services": {
+            "example-service": {"image": "example-service:latest"},
+        },
+    }
+    create_config_file(other_repo_path, other_config)
+    record_service_repo("other-service", str(other_repo_path))
+    run_git_command(["add", "."], cwd=other_repo_path)
+    run_git_command(["commit", "-m", "Add devservices config"], cwd=other_repo_path)
+
+    other_service_path = tmp_path / "code" / "other"
+    create_config_file(other_service_path, other_config)
+    record_service_repo("other-service", str(other_service_path))
+
+    example_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {"image": "clickhouse:latest"},
+        },
+    }
+
+    example_service_path = tmp_path / "code" / "example-service"
+    create_config_file(example_service_path, example_config)
+    record_service_repo("example-service", str(example_service_path))
+
+    install_and_verify_dependencies(
+        Service(
+            name="example-service",
+            repo_path=str(example_service_path),
+            config=ServiceConfig(
+                version=0.1,
+                service_name="example-service",
+                dependencies={
+                    "clickhouse": Dependency(
+                        description="Clickhouse",
+                        remote=None,
+                        dependency_type=DependencyType.COMPOSE,
+                    ),
                 },
-                "modes": {"default": ["example-service"]},
-            },
-            "services": {
-                "example-service": {"image": "example-service:latest"},
-            },
-        }
-        create_config_file(other_repo_path, other_config)
-        record_service_repo("other-service", str(other_repo_path))
-        run_git_command(["add", "."], cwd=other_repo_path)
-        run_git_command(["commit", "-m", "Add devservices config"], cwd=other_repo_path)
+                modes={"default": ["clickhouse"]},
+            ),
+        )
+    )
 
-        other_service_path = tmp_path / "code" / "other"
-        create_config_file(other_service_path, other_config)
-        record_service_repo("other-service", str(other_service_path))
+    state = State()
+    state.update_service_entry("other-service", "default", StateTables.STARTED_SERVICES)
 
-        example_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {"image": "clickhouse:latest"},
-            },
-        }
-
-        example_service_path = tmp_path / "code" / "example-service"
-        create_config_file(example_service_path, example_config)
-        record_service_repo("example-service", str(example_service_path))
-
-        install_and_verify_dependencies(
+    with pytest.raises(CannotToggleNonRemoteServiceError):
+        handle_transition_to_local_runtime(
             Service(
                 name="example-service",
                 repo_path=str(example_service_path),
@@ -636,89 +608,57 @@ def test_handle_transition_to_local_runtime_naming_conflict(
             )
         )
 
-        state = State()
-        state.update_service_entry(
-            "other-service", "default", StateTables.STARTED_SERVICES
-        )
-
-        with pytest.raises(CannotToggleNonRemoteServiceError):
-            handle_transition_to_local_runtime(
-                Service(
-                    name="example-service",
-                    repo_path=str(example_service_path),
-                    config=ServiceConfig(
-                        version=0.1,
-                        service_name="example-service",
-                        dependencies={
-                            "clickhouse": Dependency(
-                                description="Clickhouse",
-                                remote=None,
-                                dependency_type=DependencyType.COMPOSE,
-                            ),
-                        },
-                        modes={"default": ["clickhouse"]},
-                    ),
-                )
-            )
-
 
 @mock.patch("devservices.commands.toggle.restart_dependent_services")
 def test_handle_transition_to_containerized_runtime_no_dependent_services(
     mock_restart_dependent_services: mock.Mock,
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-    ):
-        redis_repo_path = create_mock_git_repo("blank_repo", tmp_path / "redis")
-        redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "redis",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
+    redis_repo_path = create_mock_git_repo("blank_repo", tmp_path / "redis")
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    create_config_file(redis_repo_path, redis_config)
+    run_git_command(["add", "."], cwd=redis_repo_path)
+    run_git_command(["commit", "-m", "Add devservices config"], cwd=redis_repo_path)
+
+    os.chdir(redis_repo_path)
+
+    state = State()
+    state.update_service_runtime("redis", ServiceRuntime.LOCAL)
+
+    handle_transition_to_containerized_runtime(
+        Service(
+            name="redis",
+            repo_path=str(redis_repo_path),
+            config=ServiceConfig(
+                version=0.1,
+                service_name="redis",
+                dependencies={
+                    "redis": Dependency(
+                        description="Redis",
+                        remote=None,
+                        dependency_type=DependencyType.COMPOSE,
+                    ),
                 },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        create_config_file(redis_repo_path, redis_config)
-        run_git_command(["add", "."], cwd=redis_repo_path)
-        run_git_command(["commit", "-m", "Add devservices config"], cwd=redis_repo_path)
-
-        os.chdir(redis_repo_path)
-
-        state = State()
-        state.update_service_runtime("redis", ServiceRuntime.LOCAL)
-
-        handle_transition_to_containerized_runtime(
-            Service(
-                name="redis",
-                repo_path=str(redis_repo_path),
-                config=ServiceConfig(
-                    version=0.1,
-                    service_name="redis",
-                    dependencies={
-                        "redis": Dependency(
-                            description="Redis",
-                            remote=None,
-                            dependency_type=DependencyType.COMPOSE,
-                        ),
-                    },
-                    modes={"default": ["redis"]},
-                ),
-            )
+                modes={"default": ["redis"]},
+            ),
         )
+    )
 
-        assert state.get_service_runtime("redis") == ServiceRuntime.CONTAINERIZED
+    assert state.get_service_runtime("redis") == ServiceRuntime.CONTAINERIZED
 
-        mock_restart_dependent_services.assert_not_called()
+    mock_restart_dependent_services.assert_not_called()
 
 
 def test_handle_transition_to_containerized_runtime_with_service_running(
@@ -726,7 +666,6 @@ def test_handle_transition_to_containerized_runtime_with_service_running(
     tmp_path: Path,
 ) -> None:
     with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
         mock.patch(
             "devservices.commands.toggle.get_active_service_names",
             return_value={"redis"},
@@ -787,140 +726,92 @@ def test_handle_transition_to_containerized_runtime_with_dependent_services(
     mock_restart_dependent_services: mock.Mock,
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    example_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    example_service_path = tmp_path / "code" / "example-service"
+    create_config_file(example_service_path, example_config)
+    record_service_repo("example-service", str(example_service_path))
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "example-service": {
+                    "description": "Example service",
+                    "remote": {
+                        "repo_name": "example-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/example-service",
+                    },
+                },
+            },
+            "modes": {"default": ["redis", "example-service"]},
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+    record_service_repo("other-service", str(other_service_path))
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=url_dispatch(
+            {
+                "redis": make_zip_bytes(redis_config),
+                "example-service": make_zip_bytes(example_config),
+            }
         ),
     ):
-        redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "redis",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        example_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        example_service_path = tmp_path / "code" / "example-service"
-        create_config_file(example_service_path, example_config)
-        record_service_repo("example-service", str(example_service_path))
-
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "example-service": {
-                        "description": "Example service",
-                        "remote": {
-                            "repo_name": "example-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/example-service",
-                        },
-                    },
-                },
-                "modes": {"default": ["redis", "example-service"]},
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
-        record_service_repo("other-service", str(other_service_path))
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=url_dispatch(
-                {
-                    "redis": make_zip_bytes(redis_config),
-                    "example-service": make_zip_bytes(example_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(
-                Service(
-                    name="other-service",
-                    repo_path=str(other_service_path),
-                    config=ServiceConfig(
-                        version=0.1,
-                        service_name="other-service",
-                        dependencies={
-                            "redis": Dependency(
-                                description="Redis",
-                                remote=RemoteConfig(
-                                    repo_name="redis",
-                                    repo_link="https://github.com/getsentry/redis",
-                                    branch="main",
-                                    mode="default",
-                                ),
-                                dependency_type=DependencyType.SERVICE,
-                            ),
-                            "example-service": Dependency(
-                                description="Example service",
-                                remote=RemoteConfig(
-                                    repo_name="example-service",
-                                    repo_link="https://github.com/getsentry/example-service",
-                                    branch="main",
-                                    mode="default",
-                                ),
-                                dependency_type=DependencyType.SERVICE,
-                            ),
-                        },
-                        modes={"default": ["redis", "example-service"]},
-                    ),
-                )
-            )
-
-        os.chdir(example_service_path)
-
-        state = State()
-        state.update_service_entry(
-            "other-service", "default", StateTables.STARTED_SERVICES
-        )
-
-        handle_transition_to_containerized_runtime(
+        install_and_verify_dependencies(
             Service(
-                name="example-service",
-                repo_path=str(example_service_path),
+                name="other-service",
+                repo_path=str(other_service_path),
                 config=ServiceConfig(
                     version=0.1,
-                    service_name="example-service",
+                    service_name="other-service",
                     dependencies={
                         "redis": Dependency(
                             description="Redis",
@@ -932,24 +823,61 @@ def test_handle_transition_to_containerized_runtime_with_dependent_services(
                             ),
                             dependency_type=DependencyType.SERVICE,
                         ),
-                        "clickhouse": Dependency(
-                            description="Clickhouse",
-                            remote=None,
-                            dependency_type=DependencyType.COMPOSE,
+                        "example-service": Dependency(
+                            description="Example service",
+                            remote=RemoteConfig(
+                                repo_name="example-service",
+                                repo_link="https://github.com/getsentry/example-service",
+                                branch="main",
+                                mode="default",
+                            ),
+                            dependency_type=DependencyType.SERVICE,
                         ),
                     },
-                    modes={"default": ["redis", "clickhouse"]},
+                    modes={"default": ["redis", "example-service"]},
                 ),
             )
         )
 
-        assert (
-            state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
+    os.chdir(example_service_path)
+
+    state = State()
+    state.update_service_entry("other-service", "default", StateTables.STARTED_SERVICES)
+
+    handle_transition_to_containerized_runtime(
+        Service(
+            name="example-service",
+            repo_path=str(example_service_path),
+            config=ServiceConfig(
+                version=0.1,
+                service_name="example-service",
+                dependencies={
+                    "redis": Dependency(
+                        description="Redis",
+                        remote=RemoteConfig(
+                            repo_name="redis",
+                            repo_link="https://github.com/getsentry/redis",
+                            branch="main",
+                            mode="default",
+                        ),
+                        dependency_type=DependencyType.SERVICE,
+                    ),
+                    "clickhouse": Dependency(
+                        description="Clickhouse",
+                        remote=None,
+                        dependency_type=DependencyType.COMPOSE,
+                    ),
+                },
+                modes={"default": ["redis", "clickhouse"]},
+            ),
         )
-        mock_restart_dependent_services.assert_called_once_with(
-            "example-service",
-            {"other-service": ["default"]},
-        )
+    )
+
+    assert state.get_service_runtime("example-service") == ServiceRuntime.CONTAINERIZED
+    mock_restart_dependent_services.assert_called_once_with(
+        "example-service",
+        {"other-service": ["default"]},
+    )
 
 
 @mock.patch("devservices.commands.toggle.up")
@@ -1523,54 +1451,51 @@ def test_bring_down_containerized_service_docker_compose_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        mock_install_and_verify_dependencies.return_value = set()
-        mock_get_non_shared_remote_dependencies.return_value = set()
-        mock_bring_down_service.side_effect = DockerComposeError(
-            "docker-compose", 1, "stdout", "stderr"
+    mock_install_and_verify_dependencies.return_value = set()
+    mock_get_non_shared_remote_dependencies.return_value = set()
+    mock_bring_down_service.side_effect = DockerComposeError(
+        "docker-compose", 1, "stdout", "stderr"
+    )
+
+    example_service_path = tmp_path / "example-service"
+    example_service_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "clickhouse": {
+                    "description": "Clickhouse",
+                },
+            },
+            "modes": {"default": ["clickhouse"]},
+        },
+    }
+    create_config_file(example_service_path, example_service_config)
+
+    with pytest.raises(SystemExit):
+        bring_down_containerized_service(
+            Service(
+                name="example-service",
+                repo_path=str(example_service_path),
+                config=ServiceConfig(
+                    version=0.1,
+                    service_name="example-service",
+                    dependencies={
+                        "clickhouse": Dependency(
+                            description="Clickhouse",
+                            remote=None,
+                            dependency_type=DependencyType.COMPOSE,
+                        ),
+                    },
+                    modes={"default": ["clickhouse"]},
+                ),
+            ),
+            ["default"],
         )
 
-        example_service_path = tmp_path / "example-service"
-        example_service_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "clickhouse": {
-                        "description": "Clickhouse",
-                    },
-                },
-                "modes": {"default": ["clickhouse"]},
-            },
-        }
-        create_config_file(example_service_path, example_service_config)
+    captured = capsys.readouterr()
 
-        with pytest.raises(SystemExit):
-            bring_down_containerized_service(
-                Service(
-                    name="example-service",
-                    repo_path=str(example_service_path),
-                    config=ServiceConfig(
-                        version=0.1,
-                        service_name="example-service",
-                        dependencies={
-                            "clickhouse": Dependency(
-                                description="Clickhouse",
-                                remote=None,
-                                dependency_type=DependencyType.COMPOSE,
-                            ),
-                        },
-                        modes={"default": ["clickhouse"]},
-                    ),
-                ),
-                ["default"],
-            )
-
-        captured = capsys.readouterr()
-
-        assert "Failed to stop example-service: stderr" in captured.out.strip()
+    assert "Failed to stop example-service: stderr" in captured.out.strip()
 
 
 def test_get_opposite_runtime() -> None:

@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 import yaml
 
+from devservices import constants
 from devservices.configs.service_config import Dependency
 from devservices.configs.service_config import RemoteConfig
 from devservices.configs.service_config import ServiceConfig
@@ -278,157 +279,649 @@ def test_fetch_dependency_non_github_url(tmp_path: Path) -> None:
         _fetch_dependency(dep, str(tmp_path / "dest"))
 
 
-def test_verify_local_dependencies_no_dependencies(tmp_path: Path) -> None:
+def test_verify_local_dependencies_no_dependencies() -> None:
+    assert verify_local_dependencies([])
+
+
+def test_verify_local_dependencies_no_remote_dependencies() -> None:
+    dependency = Dependency(
+        description="Test dependency",
+        dependency_type=DependencyType.COMPOSE,
+    )
+    assert verify_local_dependencies([dependency])
+
+
+def test_verify_local_dependencies_with_remote_dependencies() -> None:
+    remote_config = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    dependency = Dependency(
+        description="Test dependency",
+        remote=remote_config,
+        dependency_type=DependencyType.COMPOSE,
+    )
+    assert not verify_local_dependencies([dependency])
+
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
     ):
-        assert verify_local_dependencies([])
+        install_dependency(remote_config)
+
+    assert verify_local_dependencies([dependency])
 
 
-def test_verify_local_dependencies_no_remote_dependencies(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        dependency = Dependency(
-            description="Test dependency",
-            dependency_type=DependencyType.COMPOSE,
-        )
-        assert verify_local_dependencies([dependency])
+def test_get_installed_remote_dependencies_empty() -> None:
+    assert get_installed_remote_dependencies(dependencies=[]) == set()
 
 
-def test_verify_local_dependencies_with_remote_dependencies(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        remote_config = RemoteConfig(
+def test_get_installed_remote_dependencies_single_dep_not_installed() -> None:
+    mock_dependency = Dependency(
+        description="test repo",
+        remote=RemoteConfig(
             repo_name="test-repo",
             branch="main",
             repo_link="https://github.com/getsentry/test-repo",
-        )
-        dependency = Dependency(
-            description="Test dependency",
-            remote=remote_config,
-            dependency_type=DependencyType.COMPOSE,
-        )
-        assert not verify_local_dependencies([dependency])
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
-        ):
-            install_dependency(remote_config)
-
-        assert verify_local_dependencies([dependency])
+        ),
+        dependency_type=DependencyType.SERVICE,
+    )
+    with pytest.raises(DependencyNotInstalledError):
+        get_installed_remote_dependencies(dependencies=[mock_dependency])
 
 
-def test_get_installed_remote_dependencies_empty(tmp_path: Path) -> None:
+def test_get_installed_remote_dependencies_single_dep_installed() -> None:
+    mock_dependency = Dependency(
+        description="test repo",
+        remote=RemoteConfig(
+            repo_name="test-repo",
+            branch="main",
+            repo_link="https://github.com/getsentry/test-repo",
+        ),
+        dependency_type=DependencyType.SERVICE,
+    )
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
     ):
-        assert get_installed_remote_dependencies(dependencies=[]) == set()
-
-
-def test_get_installed_remote_dependencies_single_dep_not_installed(
-    tmp_path: Path,
-) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = Dependency(
-            description="test repo",
-            remote=RemoteConfig(
-                repo_name="test-repo",
-                branch="main",
-                repo_link="https://github.com/getsentry/test-repo",
+        installed_initial = install_dependencies([mock_dependency])
+    installed = get_installed_remote_dependencies(dependencies=[mock_dependency])
+    assert installed == installed_initial
+    assert installed == {
+        InstalledRemoteDependency(
+            service_name="basic",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "test-repo"
             ),
-            dependency_type=DependencyType.SERVICE,
         )
-        with pytest.raises(DependencyNotInstalledError):
-            get_installed_remote_dependencies(dependencies=[mock_dependency])
+    }
 
 
-def test_get_installed_remote_dependencies_single_dep_installed(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = Dependency(
-            description="test repo",
-            remote=RemoteConfig(
-                repo_name="test-repo",
-                branch="main",
-                repo_link="https://github.com/getsentry/test-repo",
-            ),
-            dependency_type=DependencyType.SERVICE,
-        )
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
-        ):
-            installed_initial = install_dependencies([mock_dependency])
-        installed = get_installed_remote_dependencies(dependencies=[mock_dependency])
-        assert installed == installed_initial
-        assert installed == {
-            InstalledRemoteDependency(
-                service_name="basic",
-                repo_path=str(
-                    tmp_path
-                    / "dependency-dir"
-                    / DEPENDENCY_CONFIG_VERSION
-                    / "test-repo"
-                ),
-            )
-        }
-
-
-def test_get_installed_remote_dependencies_does_not_return_unnecessary_dependencies(
-    tmp_path: Path,
-) -> None:
+def test_get_installed_remote_dependencies_does_not_return_unnecessary_dependencies() -> (
+    None
+):
     """Cached traversal only returns nested deps in the active mode."""
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        repo_a_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-a",
-                "dependencies": {
-                    "repo-b": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-b",
-                            "repo_link": "https://github.com/getsentry/repo-b",
-                            "branch": "main",
-                        },
-                    },
-                    "unnecessary-repo": {
-                        "description": "unnecessary nested dependency",
-                        "remote": {
-                            "repo_name": "unnecessary-repo",
-                            "repo_link": "invalid-link",
-                            "branch": "main",
-                        },
+    repo_a_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-a",
+            "dependencies": {
+                "repo-b": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-b",
+                        "repo_link": "https://github.com/getsentry/repo-b",
+                        "branch": "main",
                     },
                 },
-                "modes": {"default": ["repo-b"], "other": ["unnecessary-repo"]},
+                "unnecessary-repo": {
+                    "description": "unnecessary nested dependency",
+                    "remote": {
+                        "repo_name": "unnecessary-repo",
+                        "repo_link": "invalid-link",
+                        "branch": "main",
+                    },
+                },
             },
-        }
+            "modes": {"default": ["repo-b"], "other": ["unnecessary-repo"]},
+        },
+    }
 
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "repo-a": _make_zip_bytes(repo_a_config),
-                    "repo-b": _make_zip_bytes(BASIC_SERVICE_CONFIG),
-                }
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "repo-a": _make_zip_bytes(repo_a_config),
+                "repo-b": _make_zip_bytes(BASIC_SERVICE_CONFIG),
+            }
+        ),
+    ):
+        install_dependency(
+            RemoteConfig(
+                repo_name="repo-a",
+                branch="main",
+                repo_link="https://github.com/getsentry/repo-a",
+            )
+        )
+
+        installed = get_installed_remote_dependencies(
+            dependencies=[
+                Dependency(
+                    description="test repo",
+                    remote=RemoteConfig(
+                        repo_name="repo-a",
+                        branch="main",
+                        repo_link="https://github.com/getsentry/repo-a",
+                    ),
+                    dependency_type=DependencyType.SERVICE,
+                )
+            ]
+        )
+
+    assert installed == {
+        InstalledRemoteDependency(
+            service_name="repo-a",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-a"
             ),
-        ):
+        ),
+        InstalledRemoteDependency(
+            service_name="basic",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-b"
+            ),
+        ),
+    }
+
+
+def test_install_dependency_invalid_repo() -> None:
+    remote_config = RemoteConfig(
+        repo_name="test-repo", branch="main", repo_link="invalid-link"
+    )
+    with pytest.raises(DependencyError):
+        install_dependency(remote_config)
+
+
+def test_install_dependency_network_error() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    with (
+        mock.patch("devservices.utils.retry.time.sleep"),
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=urllib.error.URLError("network unreachable"),
+        ),
+        pytest.raises(DependencyError),
+    ):
+        install_dependency(mock_dependency)
+
+
+def test_install_dependency_basic() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+
+    assert not (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    ).exists()
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
+    ):
+        install_dependency(mock_dependency)
+
+    # Files outside devservices/ must not be extracted
+    assert not (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / "README.md"
+    ).exists()
+
+    assert (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    ).exists()
+
+
+def test_install_dependency_basic_with_update() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    config_v1 = dict(BASIC_SERVICE_CONFIG)
+    config_v2 = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "basic",
+            "dependencies": {},
+            "modes": {"default": []},
+            "extra": "added-in-v2",
+        }
+    }
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=[
+            _make_urlopen_response(_make_zip_bytes(config_v1)),
+            _make_urlopen_response(_make_zip_bytes(config_v2)),
+        ],
+    ):
+        install_dependency(mock_dependency)
+        config_path = (
+            Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+            / DEPENDENCY_CONFIG_VERSION
+            / "test-repo"
+            / DEVSERVICES_DIR_NAME
+            / CONFIG_FILE_NAME
+        )
+        assert config_path.exists()
+        first_content = config_path.read_text()
+
+        install_dependency(mock_dependency)
+        second_content = config_path.read_text()
+
+    assert first_content != second_content
+    assert "added-in-v2" in second_content
+
+
+def test_install_dependency_basic_with_new_file() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    zip_v1 = _make_zip_bytes(BASIC_SERVICE_CONFIG)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "owner-repo-abc123/devservices/config.yml",
+            yaml.dump(BASIC_SERVICE_CONFIG),
+        )
+        zf.writestr("owner-repo-abc123/devservices/extra.yml", "extra: true\n")
+    zip_v2 = buf.getvalue()
+
+    dest = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / DEVSERVICES_DIR_NAME
+    )
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=[
+            _make_urlopen_response(zip_v1),
+            _make_urlopen_response(zip_v2),
+        ],
+    ):
+        install_dependency(mock_dependency)
+        assert not (dest / "extra.yml").exists()
+
+        install_dependency(mock_dependency)
+        assert (dest / CONFIG_FILE_NAME).exists()
+        assert (dest / "extra.yml").exists()
+
+
+def test_install_dependency_basic_with_existing_dir() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+
+    # Pre-create the destination with a stale file
+    dependency_dir = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+    )
+    dependency_dir.mkdir(parents=True, exist_ok=True)
+    (dependency_dir / "existing-file.txt").touch()
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
+    ):
+        install_dependency(mock_dependency)
+
+    assert not (dependency_dir / "existing-file.txt").exists()
+    assert (dependency_dir / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
+
+
+def test_install_dependency_basic_with_existing_invalid_dir() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+
+    dependency_dir = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+    )
+    dependency_dir.mkdir(parents=True, exist_ok=True)
+    (dependency_dir / ".git").mkdir()
+    (dependency_dir / "existing-file.txt").touch()
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
+    ):
+        install_dependency(mock_dependency)
+
+    assert (dependency_dir / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
+
+
+def test_install_dependency_basic_with_overwrite() -> None:
+    """A second install overwrites any local edits to the destination."""
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    zip_bytes = _make_zip_bytes(BASIC_SERVICE_CONFIG)
+    config_path = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    )
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(zip_bytes),
+    ):
+        install_dependency(mock_dependency)
+        original = config_path.read_text()
+
+        # Tamper with the installed file
+        config_path.write_text(original + "\nlocal_edit: true")
+
+        install_dependency(mock_dependency)
+
+    assert config_path.read_text() == original
+
+
+def test_install_dependency_basic_noop_reinstall() -> None:
+    mock_dependency = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    zip_bytes = _make_zip_bytes(BASIC_SERVICE_CONFIG)
+    config_path = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "test-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    )
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(zip_bytes),
+    ):
+        install_dependency(mock_dependency)
+        assert config_path.exists()
+        install_dependency(mock_dependency)
+        assert config_path.exists()
+
+
+def test_install_dependency_nested_dependency() -> None:
+    main_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "complex",
+            "dependencies": {
+                "nested-repo": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "nested-repo",
+                        "repo_link": "https://github.com/getsentry/nested-repo",
+                        "branch": "main",
+                    },
+                }
+            },
+            "modes": {"default": ["nested-repo"]},
+        }
+    }
+    main_zip = _make_zip_bytes(main_config)
+    nested_zip = _make_zip_bytes(BASIC_SERVICE_CONFIG)
+
+    main_repo_dependency = RemoteConfig(
+        repo_name="main-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/main-repo",
+    )
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch({"main-repo": main_zip, "nested-repo": nested_zip}),
+    ):
+        installed = install_dependency(main_repo_dependency)
+
+    assert installed == {
+        InstalledRemoteDependency(
+            service_name="basic",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "nested-repo"
+            ),
+        ),
+        InstalledRemoteDependency(
+            service_name="complex",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "main-repo"
+            ),
+        ),
+    }
+
+    assert (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "main-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    ).exists()
+    assert (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "nested-repo"
+        / DEVSERVICES_DIR_NAME
+        / CONFIG_FILE_NAME
+    ).exists()
+
+
+def test_install_dependency_nested_dependency_missing_nested_dependency() -> None:
+    main_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "complex",
+            "dependencies": {
+                "nested-repo": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "nested-repo",
+                        "repo_link": "invalid-link",
+                        "branch": "main",
+                    },
+                }
+            },
+            "modes": {"default": ["nested-repo"]},
+        }
+    }
+
+    main_repo_dependency = RemoteConfig(
+        repo_name="main-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/main-repo",
+    )
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(main_config)),
+    ):
+        with pytest.raises(DependencyError):
+            install_dependency(main_repo_dependency)
+
+
+def test_install_dependency_does_not_install_unnecessary_dependencies() -> None:
+    """Installing a dependency only pulls in nested deps in the active mode."""
+    repo_a_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-a",
+            "dependencies": {
+                "repo-b": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-b",
+                        "repo_link": "https://github.com/getsentry/repo-b",
+                        "branch": "main",
+                    },
+                },
+                "unnecessary-repo": {
+                    "description": "unnecessary nested dependency",
+                    "remote": {
+                        "repo_name": "unnecessary-repo",
+                        "repo_link": "invalid-link",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": ["repo-b"], "other": ["unnecessary-repo"]},
+        },
+    }
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "repo-a": _make_zip_bytes(repo_a_config),
+                "repo-b": _make_zip_bytes(BASIC_SERVICE_CONFIG),
+            }
+        ),
+    ):
+        installed = install_dependency(
+            RemoteConfig(
+                repo_name="repo-a",
+                branch="main",
+                repo_link="https://github.com/getsentry/repo-a",
+            )
+        )
+
+    assert installed == {
+        InstalledRemoteDependency(
+            service_name="repo-a",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-a"
+            ),
+        ),
+        InstalledRemoteDependency(
+            service_name="basic",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-b"
+            ),
+        ),
+    }
+
+
+def test_install_dependency_invalid_mode() -> None:
+    """Installing with an invalid mode raises ModeDoesNotExistError."""
+    repo_a_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-a",
+            "dependencies": {
+                "repo-b": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-b",
+                        "repo_link": "https://github.com/getsentry/repo-b",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": ["repo-b"]},
+        },
+    }
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(repo_a_config)),
+    ):
+        with pytest.raises(ModeDoesNotExistError):
+            install_dependency(
+                RemoteConfig(
+                    repo_name="repo-a",
+                    branch="main",
+                    repo_link="https://github.com/getsentry/repo-a",
+                    mode="invalid-mode",
+                )
+            )
+
+
+def test_install_dependency_invalid_nested_dependency() -> None:
+    """Installing a dependency whose nested dep has an invalid config raises InvalidDependencyConfigError."""
+    repo_a_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-a",
+            "dependencies": {
+                "repo-c": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-c",
+                        "repo_link": "https://github.com/getsentry/repo-c",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": ["repo-c"]},
+        }
+    }
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "repo-a": _make_zip_bytes(repo_a_config),
+                "repo-c": _make_zip_bytes(INVALID_SERVICE_CONFIG_YAML),
+            }
+        ),
+    ):
+        with pytest.raises(InvalidDependencyConfigError):
             install_dependency(
                 RemoteConfig(
                     repo_name="repo-a",
@@ -437,701 +930,118 @@ def test_get_installed_remote_dependencies_does_not_return_unnecessary_dependenc
                 )
             )
 
-            installed = get_installed_remote_dependencies(
-                dependencies=[
-                    Dependency(
-                        description="test repo",
-                        remote=RemoteConfig(
-                            repo_name="repo-a",
-                            branch="main",
-                            repo_link="https://github.com/getsentry/repo-a",
-                        ),
-                        dependency_type=DependencyType.SERVICE,
-                    )
-                ]
-            )
 
-        assert installed == {
-            InstalledRemoteDependency(
-                service_name="repo-a",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-a"
-                ),
-            ),
-            InstalledRemoteDependency(
-                service_name="basic",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-b"
-                ),
-            ),
-        }
-
-
-def test_install_dependency_invalid_repo(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        remote_config = RemoteConfig(
-            repo_name="test-repo", branch="main", repo_link="invalid-link"
-        )
-        with pytest.raises(DependencyError):
-            install_dependency(remote_config)
-
-
-def test_install_dependency_network_error(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-        with (
-            mock.patch("devservices.utils.retry.time.sleep"),
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=urllib.error.URLError("network unreachable"),
-            ),
-            pytest.raises(DependencyError),
-        ):
-            install_dependency(mock_dependency)
-
-
-def test_install_dependency_basic(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-
-        assert not (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        ).exists()
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
-        ):
-            install_dependency(mock_dependency)
-
-        # Files outside devservices/ must not be extracted
-        assert not (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / "README.md"
-        ).exists()
-
-        assert (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        ).exists()
-
-
-def test_install_dependency_basic_with_update(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-        config_v1 = dict(BASIC_SERVICE_CONFIG)
-        config_v2 = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "basic",
-                "dependencies": {},
-                "modes": {"default": []},
-                "extra": "added-in-v2",
-            }
-        }
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=[
-                _make_urlopen_response(_make_zip_bytes(config_v1)),
-                _make_urlopen_response(_make_zip_bytes(config_v2)),
-            ],
-        ):
-            install_dependency(mock_dependency)
-            config_path = (
-                tmp_path
-                / "dependency-dir"
-                / DEPENDENCY_CONFIG_VERSION
-                / "test-repo"
-                / DEVSERVICES_DIR_NAME
-                / CONFIG_FILE_NAME
-            )
-            assert config_path.exists()
-            first_content = config_path.read_text()
-
-            install_dependency(mock_dependency)
-            second_content = config_path.read_text()
-
-        assert first_content != second_content
-        assert "added-in-v2" in second_content
-
-
-def test_install_dependency_basic_with_new_file(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-        zip_v1 = _make_zip_bytes(BASIC_SERVICE_CONFIG)
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr(
-                "owner-repo-abc123/devservices/config.yml",
-                yaml.dump(BASIC_SERVICE_CONFIG),
-            )
-            zf.writestr("owner-repo-abc123/devservices/extra.yml", "extra: true\n")
-        zip_v2 = buf.getvalue()
-
-        dest = (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / DEVSERVICES_DIR_NAME
-        )
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=[
-                _make_urlopen_response(zip_v1),
-                _make_urlopen_response(zip_v2),
-            ],
-        ):
-            install_dependency(mock_dependency)
-            assert not (dest / "extra.yml").exists()
-
-            install_dependency(mock_dependency)
-            assert (dest / CONFIG_FILE_NAME).exists()
-            assert (dest / "extra.yml").exists()
-
-
-def test_install_dependency_basic_with_existing_dir(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-
-        # Pre-create the destination with a stale file
-        dependency_dir = (
-            tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "test-repo"
-        )
-        dependency_dir.mkdir(parents=True, exist_ok=True)
-        (dependency_dir / "existing-file.txt").touch()
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
-        ):
-            install_dependency(mock_dependency)
-
-        assert not (dependency_dir / "existing-file.txt").exists()
-        assert (dependency_dir / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
-
-
-def test_install_dependency_basic_with_existing_invalid_dir(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-
-        dependency_dir = (
-            tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "test-repo"
-        )
-        dependency_dir.mkdir(parents=True, exist_ok=True)
-        (dependency_dir / ".git").mkdir()
-        (dependency_dir / "existing-file.txt").touch()
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
-        ):
-            install_dependency(mock_dependency)
-
-        assert (dependency_dir / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
-
-
-def test_install_dependency_basic_with_overwrite(tmp_path: Path) -> None:
-    """A second install overwrites any local edits to the destination."""
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-        zip_bytes = _make_zip_bytes(BASIC_SERVICE_CONFIG)
-        config_path = (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        )
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(zip_bytes),
-        ):
-            install_dependency(mock_dependency)
-            original = config_path.read_text()
-
-            # Tamper with the installed file
-            config_path.write_text(original + "\nlocal_edit: true")
-
-            install_dependency(mock_dependency)
-
-        assert config_path.read_text() == original
-
-
-def test_install_dependency_basic_noop_reinstall(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        mock_dependency = RemoteConfig(
-            repo_name="test-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/test-repo",
-        )
-        zip_bytes = _make_zip_bytes(BASIC_SERVICE_CONFIG)
-        config_path = (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "test-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        )
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(zip_bytes),
-        ):
-            install_dependency(mock_dependency)
-            assert config_path.exists()
-            install_dependency(mock_dependency)
-            assert config_path.exists()
-
-
-def test_install_dependency_nested_dependency(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        main_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "complex",
-                "dependencies": {
-                    "nested-repo": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "nested-repo",
-                            "repo_link": "https://github.com/getsentry/nested-repo",
-                            "branch": "main",
-                        },
-                    }
-                },
-                "modes": {"default": ["nested-repo"]},
-            }
-        }
-        main_zip = _make_zip_bytes(main_config)
-        nested_zip = _make_zip_bytes(BASIC_SERVICE_CONFIG)
-
-        main_repo_dependency = RemoteConfig(
-            repo_name="main-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/main-repo",
-        )
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {"main-repo": main_zip, "nested-repo": nested_zip}
-            ),
-        ):
-            installed = install_dependency(main_repo_dependency)
-
-        assert installed == {
-            InstalledRemoteDependency(
-                service_name="basic",
-                repo_path=str(
-                    tmp_path
-                    / "dependency-dir"
-                    / DEPENDENCY_CONFIG_VERSION
-                    / "nested-repo"
-                ),
-            ),
-            InstalledRemoteDependency(
-                service_name="complex",
-                repo_path=str(
-                    tmp_path
-                    / "dependency-dir"
-                    / DEPENDENCY_CONFIG_VERSION
-                    / "main-repo"
-                ),
-            ),
-        }
-
-        assert (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "main-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        ).exists()
-        assert (
-            tmp_path
-            / "dependency-dir"
-            / DEPENDENCY_CONFIG_VERSION
-            / "nested-repo"
-            / DEVSERVICES_DIR_NAME
-            / CONFIG_FILE_NAME
-        ).exists()
-
-
-def test_install_dependency_nested_dependency_missing_nested_dependency(
-    tmp_path: Path,
-) -> None:
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        main_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "complex",
-                "dependencies": {
-                    "nested-repo": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "nested-repo",
-                            "repo_link": "invalid-link",
-                            "branch": "main",
-                        },
-                    }
-                },
-                "modes": {"default": ["nested-repo"]},
-            }
-        }
-
-        main_repo_dependency = RemoteConfig(
-            repo_name="main-repo",
-            branch="main",
-            repo_link="https://github.com/getsentry/main-repo",
-        )
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(main_config)),
-        ):
-            with pytest.raises(DependencyError):
-                install_dependency(main_repo_dependency)
-
-
-def test_install_dependency_does_not_install_unnecessary_dependencies(
-    tmp_path: Path,
-) -> None:
-    """Installing a dependency only pulls in nested deps in the active mode."""
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        repo_a_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-a",
-                "dependencies": {
-                    "repo-b": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-b",
-                            "repo_link": "https://github.com/getsentry/repo-b",
-                            "branch": "main",
-                        },
-                    },
-                    "unnecessary-repo": {
-                        "description": "unnecessary nested dependency",
-                        "remote": {
-                            "repo_name": "unnecessary-repo",
-                            "repo_link": "invalid-link",
-                            "branch": "main",
-                        },
-                    },
-                },
-                "modes": {"default": ["repo-b"], "other": ["unnecessary-repo"]},
-            },
-        }
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "repo-a": _make_zip_bytes(repo_a_config),
-                    "repo-b": _make_zip_bytes(BASIC_SERVICE_CONFIG),
-                }
-            ),
-        ):
-            installed = install_dependency(
-                RemoteConfig(
-                    repo_name="repo-a",
-                    branch="main",
-                    repo_link="https://github.com/getsentry/repo-a",
-                )
-            )
-
-        assert installed == {
-            InstalledRemoteDependency(
-                service_name="repo-a",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-a"
-                ),
-            ),
-            InstalledRemoteDependency(
-                service_name="basic",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-b"
-                ),
-            ),
-        }
-
-
-def test_install_dependency_invalid_mode(tmp_path: Path) -> None:
-    """Installing with an invalid mode raises ModeDoesNotExistError."""
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        repo_a_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-a",
-                "dependencies": {
-                    "repo-b": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-b",
-                            "repo_link": "https://github.com/getsentry/repo-b",
-                            "branch": "main",
-                        },
-                    },
-                },
-                "modes": {"default": ["repo-b"]},
-            },
-        }
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(_make_zip_bytes(repo_a_config)),
-        ):
-            with pytest.raises(ModeDoesNotExistError):
-                install_dependency(
-                    RemoteConfig(
-                        repo_name="repo-a",
-                        branch="main",
-                        repo_link="https://github.com/getsentry/repo-a",
-                        mode="invalid-mode",
-                    )
-                )
-
-
-def test_install_dependency_invalid_nested_dependency(tmp_path: Path) -> None:
-    """Installing a dependency whose nested dep has an invalid config raises InvalidDependencyConfigError."""
-    with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        repo_a_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-a",
-                "dependencies": {
-                    "repo-c": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-c",
-                            "repo_link": "https://github.com/getsentry/repo-c",
-                            "branch": "main",
-                        },
-                    },
-                },
-                "modes": {"default": ["repo-c"]},
-            }
-        }
-
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "repo-a": _make_zip_bytes(repo_a_config),
-                    "repo-c": _make_zip_bytes(INVALID_SERVICE_CONFIG_YAML),
-                }
-            ),
-        ):
-            with pytest.raises(InvalidDependencyConfigError):
-                install_dependency(
-                    RemoteConfig(
-                        repo_name="repo-a",
-                        branch="main",
-                        repo_link="https://github.com/getsentry/repo-a",
-                    )
-                )
-
-
-def test_install_dependencies_nested_dependency_file_contention(tmp_path: Path) -> None:
+def test_install_dependencies_nested_dependency_file_contention() -> None:
     """Concurrent installs of repos sharing a nested dep succeed without corruption."""
+    shared_config = BASIC_SERVICE_CONFIG
+    repo_a_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-a",
+            "dependencies": {
+                "repo-c": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-c",
+                        "repo_link": "https://github.com/getsentry/repo-c",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": ["repo-c"]},
+        }
+    }
+    repo_b_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "repo-b",
+            "dependencies": {
+                "repo-c": {
+                    "description": "nested dependency",
+                    "remote": {
+                        "repo_name": "repo-c",
+                        "repo_link": "https://github.com/getsentry/repo-c.git",
+                        "branch": "main",
+                    },
+                },
+            },
+            "modes": {"default": ["repo-c"]},
+        }
+    }
+
+    repo_a_dep = Dependency(
+        description="repo a",
+        remote=RemoteConfig(
+            repo_name="repo-a",
+            branch="main",
+            repo_link="https://github.com/getsentry/repo-a",
+        ),
+        dependency_type=DependencyType.SERVICE,
+    )
+    repo_b_dep = Dependency(
+        description="repo b",
+        remote=RemoteConfig(
+            repo_name="repo-b",
+            branch="main",
+            repo_link="https://github.com/getsentry/repo-b",
+        ),
+        dependency_type=DependencyType.SERVICE,
+    )
+
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        shared_config = BASIC_SERVICE_CONFIG
-        repo_a_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-a",
-                "dependencies": {
-                    "repo-c": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-c",
-                            "repo_link": "https://github.com/getsentry/repo-c",
-                            "branch": "main",
-                        },
-                    },
-                },
-                "modes": {"default": ["repo-c"]},
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "repo-a": _make_zip_bytes(repo_a_config),
+                "repo-b": _make_zip_bytes(repo_b_config),
+                "repo-c": _make_zip_bytes(shared_config),
             }
-        }
-        repo_b_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "repo-b",
-                "dependencies": {
-                    "repo-c": {
-                        "description": "nested dependency",
-                        "remote": {
-                            "repo_name": "repo-c",
-                            "repo_link": "https://github.com/getsentry/repo-c.git",
-                            "branch": "main",
-                        },
-                    },
-                },
-                "modes": {"default": ["repo-c"]},
-            }
-        }
+        ),
+    ) as mock_urlopen:
+        installed = install_dependencies([repo_a_dep, repo_b_dep])
 
-        repo_a_dep = Dependency(
-            description="repo a",
-            remote=RemoteConfig(
-                repo_name="repo-a",
-                branch="main",
-                repo_link="https://github.com/getsentry/repo-a",
-            ),
-            dependency_type=DependencyType.SERVICE,
-        )
-        repo_b_dep = Dependency(
-            description="repo b",
-            remote=RemoteConfig(
-                repo_name="repo-b",
-                branch="main",
-                repo_link="https://github.com/getsentry/repo-b",
-            ),
-            dependency_type=DependencyType.SERVICE,
-        )
+    # The shared repo-c is fetched once, not once per repo that needs it
+    fetched_urls = [call.args[0].full_url for call in mock_urlopen.call_args_list]
+    assert sorted(fetched_urls) == [
+        f"https://api.github.com/repos/getsentry/{repo}/zipball/main"
+        for repo in ("repo-a", "repo-b", "repo-c")
+    ]
 
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "repo-a": _make_zip_bytes(repo_a_config),
-                    "repo-b": _make_zip_bytes(repo_b_config),
-                    "repo-c": _make_zip_bytes(shared_config),
-                }
-            ),
-        ) as mock_urlopen:
-            installed = install_dependencies([repo_a_dep, repo_b_dep])
-
-        # The shared repo-c is fetched once, not once per repo that needs it
-        fetched_urls = [call.args[0].full_url for call in mock_urlopen.call_args_list]
-        assert sorted(fetched_urls) == [
-            f"https://api.github.com/repos/getsentry/{repo}/zipball/main"
-            for repo in ("repo-a", "repo-b", "repo-c")
-        ]
-
-        assert installed == {
-            InstalledRemoteDependency(
-                service_name="repo-a",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-a"
-                ),
-            ),
-            InstalledRemoteDependency(
-                service_name="repo-b",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-b"
-                ),
-            ),
-            InstalledRemoteDependency(
-                service_name="basic",
-                repo_path=str(
-                    tmp_path / "dependency-dir" / DEPENDENCY_CONFIG_VERSION / "repo-c"
-                ),
-            ),
-        }
-
-        for repo_name in ("repo-a", "repo-b", "repo-c"):
-            assert (
-                tmp_path
-                / "dependency-dir"
+    assert installed == {
+        InstalledRemoteDependency(
+            service_name="repo-a",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
                 / DEPENDENCY_CONFIG_VERSION
-                / repo_name
-                / DEVSERVICES_DIR_NAME
-                / CONFIG_FILE_NAME
-            ).exists()
+                / "repo-a"
+            ),
+        ),
+        InstalledRemoteDependency(
+            service_name="repo-b",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-b"
+            ),
+        ),
+        InstalledRemoteDependency(
+            service_name="basic",
+            repo_path=str(
+                Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+                / DEPENDENCY_CONFIG_VERSION
+                / "repo-c"
+            ),
+        ),
+    }
+
+    for repo_name in ("repo-a", "repo-b", "repo-c"):
+        assert (
+            Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+            / DEPENDENCY_CONFIG_VERSION
+            / repo_name
+            / DEVSERVICES_DIR_NAME
+            / CONFIG_FILE_NAME
+        ).exists()
 
 
 @mock.patch(
@@ -1160,17 +1070,15 @@ def test_get_non_shared_remote_dependencies_no_shared_dependencies(
     mock_find_matching_service: mock.Mock,
     mock_get_installed_remote_dependencies: mock.Mock,
     mock_get_active_service_names: mock.Mock,
-    tmp_path: Path,
     exclude_local: bool,
 ) -> None:
     """
     Test that in the case no shared dependencies are present, the list of non-shared remote dependencies
     should be the same, regardless of the exclude_local flag.
     """
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
-        state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
+    state = State()
+    state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
+    state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
     service_to_stop = Service(
         name="service-1",
         repo_path="/path/to/service-1",
@@ -1254,17 +1162,15 @@ def test_get_non_shared_remote_dependencies_shared_dependencies(
     mock_find_matching_service: mock.Mock,
     mock_get_installed_remote_dependencies: mock.Mock,
     mock_get_active_service_names: mock.Mock,
-    tmp_path: Path,
     exclude_local: bool,
 ) -> None:
     """
     Test that when a dependency is shared with another running service,
     it should not be included in the list of non-shared remote dependencies.
     """
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
-        state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
+    state = State()
+    state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
+    state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
     service_to_stop = Service(
         name="service-1",
         repo_path="/path/to/service-1",
@@ -1365,7 +1271,6 @@ def test_get_non_shared_remote_dependencies_nested_shared_dependencies(
     mock_find_matching_service: mock.Mock,
     mock_get_installed_remote_dependencies: mock.Mock,
     mock_get_active_service_names: mock.Mock,
-    tmp_path: Path,
     exclude_local: bool,
 ) -> None:
     """
@@ -1373,10 +1278,9 @@ def test_get_non_shared_remote_dependencies_nested_shared_dependencies(
     dependency-1 should be considered shared between service-1 and service-2, while dependency-2
     remains non-shared, regardless of the exclude_local flag since nothing is using a local runtime.
     """
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
-        state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
+    state = State()
+    state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
+    state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
     service_to_stop = Service(
         name="service-1",
         repo_path="/path/to/service-1",
@@ -1482,18 +1386,16 @@ def test_get_non_shared_remote_dependencies_with_local_runtime_dependency(
     mock_find_matching_service: mock.Mock,
     mock_get_installed_remote_dependencies: mock.Mock,
     mock_get_active_service_names: mock.Mock,
-    tmp_path: Path,
     exclude_local: bool,
 ) -> None:
     """
     Test that depending on the exclude_local flag, a service with a local runtime dependency
     should or should not be included in the list of non-shared remote dependencies.
     """
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
-        state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
-        state.update_service_runtime("service-2", ServiceRuntime.LOCAL)
+    state = State()
+    state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
+    state.update_service_entry("service-2", "default", StateTables.STARTED_SERVICES)
+    state.update_service_runtime("service-2", ServiceRuntime.LOCAL)
     service_to_stop = Service(
         name="service-1",
         repo_path="/path/to/service-1",
@@ -1684,7 +1586,7 @@ def test_install_and_verify_dependencies_mode_does_not_exist(tmp_path: Path) -> 
         install_and_verify_dependencies(service, modes=["unknown-mode"])
 
 
-def test_construct_dependency_graph_simple(tmp_path: Path) -> None:
+def test_construct_dependency_graph_simple() -> None:
     dependency_service_config = {
         "x-sentry-service-config": {
             "version": 0.1,
@@ -1724,46 +1626,32 @@ def test_construct_dependency_graph_simple(tmp_path: Path) -> None:
     )
 
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        return_value=_make_urlopen_response(_make_zip_bytes(dependency_service_config)),
     ):
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            return_value=_make_urlopen_response(
-                _make_zip_bytes(dependency_service_config)
-            ),
-        ):
-            install_and_verify_dependencies(service)
+        install_and_verify_dependencies(service)
 
-        dependency_graph = construct_dependency_graph(service, ["default"])
-        assert dependency_graph.graph == {
-            DependencyNode(
-                name="dependency-1", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="dependency-1", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="dependency-1", dependency_type=DependencyType.COMPOSE
-                )
-            },
-            DependencyNode(
-                name="test-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="dependency-1", dependency_type=DependencyType.SERVICE
-                )
-            },
-        }
+    dependency_graph = construct_dependency_graph(service, ["default"])
+    assert dependency_graph.graph == {
+        DependencyNode(
+            name="dependency-1", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="dependency-1", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(name="dependency-1", dependency_type=DependencyType.COMPOSE)
+        },
+        DependencyNode(name="test-service", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(name="dependency-1", dependency_type=DependencyType.SERVICE)
+        },
+    }
 
-        assert dependency_graph.get_starting_order() == [
-            DependencyNode(name="dependency-1", dependency_type=DependencyType.COMPOSE),
-            DependencyNode(name="dependency-1", dependency_type=DependencyType.SERVICE),
-            DependencyNode(name="test-service", dependency_type=DependencyType.SERVICE),
-        ]
+    assert dependency_graph.get_starting_order() == [
+        DependencyNode(name="dependency-1", dependency_type=DependencyType.COMPOSE),
+        DependencyNode(name="dependency-1", dependency_type=DependencyType.SERVICE),
+        DependencyNode(name="test-service", dependency_type=DependencyType.SERVICE),
+    ]
 
 
-def test_construct_dependency_graph_one_nested_dependency(tmp_path: Path) -> None:
+def test_construct_dependency_graph_one_nested_dependency() -> None:
     parent_service_config = {
         "x-sentry-service-config": {
             "version": 0.1,
@@ -1832,81 +1720,67 @@ def test_construct_dependency_graph_one_nested_dependency(tmp_path: Path) -> Non
     )
 
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "parent-service": _make_zip_bytes(parent_service_config),
+                "child-service": _make_zip_bytes(child_service_config),
+            }
+        ),
     ):
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "parent-service": _make_zip_bytes(parent_service_config),
-                    "child-service": _make_zip_bytes(child_service_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(service)
+        install_and_verify_dependencies(service)
 
-        dependency_graph = construct_dependency_graph(service, ["default"])
-        assert dependency_graph.graph == {
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.COMPOSE
-                )
-            },
+    dependency_graph = construct_dependency_graph(service, ["default"])
+    assert dependency_graph.graph == {
+        DependencyNode(
+            name="child-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(name="child-service", dependency_type=DependencyType.COMPOSE)
+        },
+        DependencyNode(
+            name="parent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE): {
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
+            ),
             DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
+                name="child-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        ): {
             DependencyNode(
                 name="grandparent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="grandparent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
-        }
-
-        starting_order = dependency_graph.get_starting_order()
-        assert starting_order.index(
-            DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
-        ) < starting_order.index(
+            ),
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Child service should come before parent service in the starting order"
+            ),
+        },
+    }
 
-        assert starting_order.index(
-            DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ) < starting_order.index(
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Parent service should come before grandparent service in the starting order"
+    starting_order = dependency_graph.get_starting_order()
+    assert starting_order.index(
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ), "Child service should come before parent service in the starting order"
+
+    assert starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        )
+    ), "Parent service should come before grandparent service in the starting order"
 
 
-def test_construct_dependency_graph_shared_dependency(tmp_path: Path) -> None:
+def test_construct_dependency_graph_shared_dependency() -> None:
     parent_service_config = {
         "x-sentry-service-config": {
             "version": 0.1,
@@ -1986,84 +1860,70 @@ def test_construct_dependency_graph_shared_dependency(tmp_path: Path) -> None:
     )
 
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "parent-service": _make_zip_bytes(parent_service_config),
+                "child-service": _make_zip_bytes(child_service_config),
+            }
+        ),
     ):
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "parent-service": _make_zip_bytes(parent_service_config),
-                    "child-service": _make_zip_bytes(child_service_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(service)
+        install_and_verify_dependencies(service)
 
-        dependency_graph = construct_dependency_graph(service, ["default"])
-        assert dependency_graph.graph == {
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.COMPOSE
-                )
-            },
+    dependency_graph = construct_dependency_graph(service, ["default"])
+    assert dependency_graph.graph == {
+        DependencyNode(
+            name="child-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(name="child-service", dependency_type=DependencyType.COMPOSE)
+        },
+        DependencyNode(
+            name="parent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE): {
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
+            ),
             DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
+                name="child-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        ): {
             DependencyNode(
                 name="grandparent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="grandparent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.SERVICE
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
-        }
-
-        starting_order = dependency_graph.get_starting_order()
-        assert starting_order.index(
-            DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
-        ) < starting_order.index(
+            ),
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Child service should come before parent service in the starting order"
-
-        assert starting_order.index(
+            ),
             DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ) < starting_order.index(
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Parent service should come before grandparent service in the starting order"
+                name="child-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+    }
+
+    starting_order = dependency_graph.get_starting_order()
+    assert starting_order.index(
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ), "Child service should come before parent service in the starting order"
+
+    assert starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        )
+    ), "Parent service should come before grandparent service in the starting order"
 
 
-def test_construct_dependency_graph_non_self_reference(tmp_path: Path) -> None:
+def test_construct_dependency_graph_non_self_reference() -> None:
     parent_service_config = {
         "x-sentry-service-config": {
             "version": 0.1,
@@ -2132,85 +1992,73 @@ def test_construct_dependency_graph_non_self_reference(tmp_path: Path) -> None:
     )
 
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "parent-service": _make_zip_bytes(parent_service_config),
+                "child-service": _make_zip_bytes(child_service_config),
+            }
+        ),
     ):
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "parent-service": _make_zip_bytes(parent_service_config),
-                    "child-service": _make_zip_bytes(child_service_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(service)
+        install_and_verify_dependencies(service)
 
-        dependency_graph = construct_dependency_graph(service, ["default"])
-        assert dependency_graph.graph == {
+    dependency_graph = construct_dependency_graph(service, ["default"])
+    assert dependency_graph.graph == {
+        DependencyNode(
+            name="child-service-container", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE): {
             DependencyNode(
-                name="child-service-container", dependency_type=DependencyType.COMPOSE
-            ): set(),
+                name="child-service-container",
+                dependency_type=DependencyType.COMPOSE,
+            )
+        },
+        DependencyNode(
+            name="parent-service-container", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(
+                name="parent-service-container",
+                dependency_type=DependencyType.COMPOSE,
+            ),
             DependencyNode(
                 name="child-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="child-service-container",
-                    dependency_type=DependencyType.COMPOSE,
-                )
-            },
-            DependencyNode(
-                name="parent-service-container", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="parent-service-container",
-                    dependency_type=DependencyType.COMPOSE,
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
+            ),
+        },
+        DependencyNode(
+            name="grandparent-service-container",
+            dependency_type=DependencyType.COMPOSE,
+        ): set(),
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        ): {
             DependencyNode(
                 name="grandparent-service-container",
                 dependency_type=DependencyType.COMPOSE,
-            ): set(),
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="grandparent-service-container",
-                    dependency_type=DependencyType.COMPOSE,
-                ),
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
-        }
-
-        starting_order = dependency_graph.get_starting_order()
-        assert starting_order.index(
-            DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
-        ) < starting_order.index(
+            ),
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Child service should come before parent service in the starting order"
+            ),
+        },
+    }
 
-        assert starting_order.index(
-            DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ) < starting_order.index(
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Parent service should come before grandparent service in the starting order"
+    starting_order = dependency_graph.get_starting_order()
+    assert starting_order.index(
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ), "Child service should come before parent service in the starting order"
+
+    assert starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        )
+    ), "Parent service should come before grandparent service in the starting order"
 
 
-def test_construct_dependency_graph_complex(tmp_path: Path) -> None:
+def test_construct_dependency_graph_complex() -> None:
     parent_service_config = {
         "x-sentry-service-config": {
             "version": 0.1,
@@ -2345,107 +2193,89 @@ def test_construct_dependency_graph_complex(tmp_path: Path) -> None:
     )
 
     with mock.patch(
-        "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_url_dispatch(
+            {
+                "parent-service": _make_zip_bytes(parent_service_config),
+                "child-service": _make_zip_bytes(child_service_config),
+                "grandparent-service": _make_zip_bytes(grandparent_service_config),
+            }
+        ),
     ):
-        with mock.patch(
-            "devservices.utils.dependencies.urllib.request.urlopen",
-            side_effect=_url_dispatch(
-                {
-                    "parent-service": _make_zip_bytes(parent_service_config),
-                    "child-service": _make_zip_bytes(child_service_config),
-                    "grandparent-service": _make_zip_bytes(grandparent_service_config),
-                }
-            ),
-        ):
-            install_and_verify_dependencies(service)
+        install_and_verify_dependencies(service)
 
-        dependency_graph = construct_dependency_graph(service, ["default"])
-        assert dependency_graph.graph == {
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="child-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.COMPOSE
-                )
-            },
+    dependency_graph = construct_dependency_graph(service, ["default"])
+    assert dependency_graph.graph == {
+        DependencyNode(
+            name="child-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE): {
+            DependencyNode(name="child-service", dependency_type=DependencyType.COMPOSE)
+        },
+        DependencyNode(
+            name="parent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE): {
             DependencyNode(
                 name="parent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
+            ),
             DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
+                name="child-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        ): {
             DependencyNode(
                 name="grandparent-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
+            ),
             DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="grandparent-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="parent-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
+                name="parent-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+        DependencyNode(
+            name="complex-service", dependency_type=DependencyType.COMPOSE
+        ): set(),
+        DependencyNode(
+            name="complex-service", dependency_type=DependencyType.SERVICE
+        ): {
             DependencyNode(
                 name="complex-service", dependency_type=DependencyType.COMPOSE
-            ): set(),
-            DependencyNode(
-                name="complex-service", dependency_type=DependencyType.SERVICE
-            ): {
-                DependencyNode(
-                    name="complex-service", dependency_type=DependencyType.COMPOSE
-                ),
-                DependencyNode(
-                    name="grandparent-service", dependency_type=DependencyType.SERVICE
-                ),
-                DependencyNode(
-                    name="child-service", dependency_type=DependencyType.SERVICE
-                ),
-            },
-        }
-
-        starting_order = dependency_graph.get_starting_order()
-        assert starting_order.index(
-            DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
-        ) < starting_order.index(
-            DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Child service should come before parent service in the starting order"
-
-        assert starting_order.index(
-            DependencyNode(
-                name="parent-service", dependency_type=DependencyType.SERVICE
-            )
-        ) < starting_order.index(
+            ),
             DependencyNode(
                 name="grandparent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), "Parent service should come before grandparent service in the starting order"
+            ),
+            DependencyNode(
+                name="child-service", dependency_type=DependencyType.SERVICE
+            ),
+        },
+    }
 
-        assert starting_order.index(
-            DependencyNode(
-                name="complex-service", dependency_type=DependencyType.SERVICE
-            )
-        ) > starting_order.index(
-            DependencyNode(
-                name="grandparent-service", dependency_type=DependencyType.SERVICE
-            )
-        ), (
-            "Grandparent service should come before complex service in the starting order"
+    starting_order = dependency_graph.get_starting_order()
+    assert starting_order.index(
+        DependencyNode(name="child-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ), "Child service should come before parent service in the starting order"
+
+    assert starting_order.index(
+        DependencyNode(name="parent-service", dependency_type=DependencyType.SERVICE)
+    ) < starting_order.index(
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
         )
+    ), "Parent service should come before grandparent service in the starting order"
+
+    assert starting_order.index(
+        DependencyNode(name="complex-service", dependency_type=DependencyType.SERVICE)
+    ) > starting_order.index(
+        DependencyNode(
+            name="grandparent-service", dependency_type=DependencyType.SERVICE
+        )
+    ), "Grandparent service should come before complex service in the starting order"
 
 
 def test_get_active_service_names_removes_stale_entries(tmp_path: Path) -> None:
@@ -2454,20 +2284,17 @@ def test_get_active_service_names_removes_stale_entries(tmp_path: Path) -> None:
     recorded repository is gone, and keeps a service with no recorded repository.
     """
     os.chdir(tmp_path)
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "unresolved-service", "default", StateTables.STARTED_SERVICES
-        )
-        state.update_service_entry(
-            "stale-service", "default", StateTables.STARTED_SERVICES
-        )
-        record_service_repo("stale-service", tmp_path / "removed")
-        active_services = get_active_service_names(clean_stale_entries=True)
-        assert active_services == {"unresolved-service"}
-        assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
-            "unresolved-service"
-        ]
+    state = State()
+    state.update_service_entry(
+        "unresolved-service", "default", StateTables.STARTED_SERVICES
+    )
+    state.update_service_entry("stale-service", "default", StateTables.STARTED_SERVICES)
+    record_service_repo("stale-service", tmp_path / "removed")
+    active_services = get_active_service_names(clean_stale_entries=True)
+    assert active_services == {"unresolved-service"}
+    assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
+        "unresolved-service"
+    ]
 
 
 def _shared_dependency_config(service_name: str) -> dict[str, object]:
@@ -2508,7 +2335,7 @@ def test_get_non_shared_remote_dependencies_after_upgrade(
         )
     if devenv_coderoot:
         write_devenv_config(home, str(coderoot))
-    state_db_file = tmp_path / "state"
+    state_db_file = Path(constants.STATE_DB_FILE)
     write_pre_repo_state_db(
         state_db_file, started={"service-1": "default", "service-2": "default"}
     )
@@ -2519,7 +2346,6 @@ def test_get_non_shared_remote_dependencies_after_upgrade(
         mode="default",
     )
     with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)),
         mock.patch(
             "devservices.utils.dependencies.get_installed_remote_dependencies",
             return_value={shared_dependency},

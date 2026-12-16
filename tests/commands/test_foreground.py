@@ -55,12 +55,11 @@ def test_foreground_success(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     mock_stop_process.assert_called_once_with("worker")
     mock_pty_spawn.assert_called_once_with(["python", "worker.py"])
@@ -95,8 +94,7 @@ def test_foreground_service_not_running(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        foreground(args)
+    foreground(args)
 
     captured = capsys.readouterr()
     assert (
@@ -138,12 +136,11 @@ def test_foreground_program_not_in_supervisor_programs(
 
     args = Namespace(program_name="nonexistent")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     captured = capsys.readouterr()
     assert (
@@ -186,12 +183,11 @@ def test_foreground_program_not_in_active_modes(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     captured = capsys.readouterr()
     assert (
@@ -230,7 +226,6 @@ def test_foreground_programs_conf_not_found(
     args = Namespace(program_name="worker")
 
     with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
         pytest.raises(SystemExit),
     ):
         state = State()
@@ -330,12 +325,11 @@ def test_foreground_supervisor_config_error(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     # Verify output
     captured = capsys.readouterr()
@@ -382,12 +376,11 @@ def test_foreground_pty_spawn_exception(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     captured = capsys.readouterr()
     assert (
@@ -433,12 +426,11 @@ def test_foreground_stop_process_exception(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     mock_pty_spawn.assert_not_called()
     mock_start_process.assert_called_once_with("worker")
@@ -485,12 +477,11 @@ def test_foreground_start_process_exception(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    foreground(args)
 
     mock_pty_spawn.assert_called_once_with(["python", "worker.py"])
     mock_start_process.assert_called_once_with("worker")
@@ -535,12 +526,11 @@ def test_foreground_with_starting_services(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTING_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTING_SERVICES
+    )
+    foreground(args)
 
     # Verify calls
     mock_pty_spawn.assert_called_once_with(["python", "worker.py"])
@@ -600,12 +590,9 @@ def test_foreground_multiple_modes_and_dependencies(
 
     args = Namespace(program_name="consumer")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "full", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry("example-service", "full", StateTables.STARTED_SERVICES)
+    foreground(args)
 
     # Verify calls
     mock_pty_spawn.assert_called_once_with(["python", "consumer.py"])
@@ -648,12 +635,9 @@ def test_foreground_no_active_modes(
 
     args = Namespace(program_name="worker")
 
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        state = State()
-        state.update_service_entry(
-            "example-service", "other", StateTables.STARTED_SERVICES
-        )
-        foreground(args)
+    state = State()
+    state.update_service_entry("example-service", "other", StateTables.STARTED_SERVICES)
+    foreground(args)
 
     # Should not call pty.spawn since no supervisor programs are active
     mock_pty_spawn.assert_not_called()

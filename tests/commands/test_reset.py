@@ -190,16 +190,11 @@ def test_reset_with_service_name_container_removal_error(
         },
     }
     create_config_file(service_path, config)
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        state = State()
-        record_service_repo("test-service", str(service_path))
-        state.update_service_entry(
-            "test-service", "default", StateTables.STARTED_SERVICES
-        )
-        with pytest.raises(SystemExit):
-            reset(args)
+    state = State()
+    record_service_repo("test-service", str(service_path))
+    state.update_service_entry("test-service", "default", StateTables.STARTED_SERVICES)
+    with pytest.raises(SystemExit):
+        reset(args)
 
     mock_get_matching_containers.assert_called_once_with(
         [DEVSERVICES_ORCHESTRATOR_LABEL, "com.docker.compose.service=redis"]
@@ -261,16 +256,11 @@ def test_reset_with_service_name_volume_removal_error(
         },
     }
     create_config_file(service_path, config)
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        state = State()
-        record_service_repo("test-service", str(service_path))
-        state.update_service_entry(
-            "test-service", "default", StateTables.STARTED_SERVICES
-        )
-        with pytest.raises(SystemExit):
-            reset(args)
+    state = State()
+    record_service_repo("test-service", str(service_path))
+    state.update_service_entry("test-service", "default", StateTables.STARTED_SERVICES)
+    with pytest.raises(SystemExit):
+        reset(args)
 
     mock_get_matching_containers.assert_called_once_with(
         [DEVSERVICES_ORCHESTRATOR_LABEL, "com.docker.compose.service=redis"]
@@ -327,15 +317,10 @@ def test_reset_with_service_name(
         },
     }
     create_config_file(service_path, config)
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        state = State()
-        record_service_repo("test-service", str(service_path))
-        state.update_service_entry(
-            "test-service", "default", StateTables.STARTED_SERVICES
-        )
-        reset(args)
+    state = State()
+    record_service_repo("test-service", str(service_path))
+    state.update_service_entry("test-service", "default", StateTables.STARTED_SERVICES)
+    reset(args)
 
     mock_get_matching_containers.assert_called_once_with(
         [DEVSERVICES_ORCHESTRATOR_LABEL, "com.docker.compose.service=redis"]
@@ -407,19 +392,16 @@ def test_reset_with_multiple_services_depending_on_same_service(
     }
     create_config_file(service_1_path, service_1_config)
     create_config_file(service_2_path, service_2_config)
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        state = State()
-        record_service_repo("test-service-1", str(service_1_path))
-        record_service_repo("test-service-2", str(service_2_path))
-        state.update_service_entry(
-            "test-service-1", "default", StateTables.STARTED_SERVICES
-        )
-        state.update_service_entry(
-            "test-service-2", "default", StateTables.STARTED_SERVICES
-        )
-        reset(args)
+    state = State()
+    record_service_repo("test-service-1", str(service_1_path))
+    record_service_repo("test-service-2", str(service_2_path))
+    state.update_service_entry(
+        "test-service-1", "default", StateTables.STARTED_SERVICES
+    )
+    state.update_service_entry(
+        "test-service-2", "default", StateTables.STARTED_SERVICES
+    )
+    reset(args)
 
     mock_get_matching_containers.assert_called_once_with(
         [DEVSERVICES_ORCHESTRATOR_LABEL, "com.docker.compose.service=redis"]
@@ -496,19 +478,16 @@ def test_reset_with_multiple_services_depending_on_different_service(
     }
     create_config_file(service_1_path, service_1_config)
     create_config_file(service_2_path, service_2_config)
-    with (
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        state = State()
-        record_service_repo("test-service-1", str(service_1_path))
-        record_service_repo("test-service-2", str(service_2_path))
-        state.update_service_entry(
-            "test-service-1", "default", StateTables.STARTED_SERVICES
-        )
-        state.update_service_entry(
-            "test-service-2", "default", StateTables.STARTED_SERVICES
-        )
-        reset(args)
+    state = State()
+    record_service_repo("test-service-1", str(service_1_path))
+    record_service_repo("test-service-2", str(service_2_path))
+    state.update_service_entry(
+        "test-service-1", "default", StateTables.STARTED_SERVICES
+    )
+    state.update_service_entry(
+        "test-service-2", "default", StateTables.STARTED_SERVICES
+    )
+    reset(args)
 
     mock_get_matching_containers.assert_called_once_with(
         [DEVSERVICES_ORCHESTRATOR_LABEL, "com.docker.compose.service=clickhouse"]

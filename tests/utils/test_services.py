@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
+from devservices import constants
 from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ServiceNotFoundError
@@ -23,10 +22,8 @@ from testing.utils import write_pre_repo_state_db
 
 
 @pytest.fixture
-def state_db(tmp_path: Path) -> Iterator[Path]:
-    state_db_file = tmp_path / "state"
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)):
-        yield state_db_file
+def state_db() -> Path:
+    return Path(constants.STATE_DB_FILE)
 
 
 @pytest.fixture

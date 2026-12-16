@@ -10,6 +10,7 @@ from unittest.mock import call
 
 import pytest
 
+from devservices import constants
 from devservices.commands.up import add_parser as up_add_parser
 from devservices.commands.up import bring_up_supervisor_programs
 from devservices.commands.up import up
@@ -58,132 +59,125 @@ def test_up_simple(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=False
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
+            ),
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=["container1", "container2"],
+        ) as mock_get_container_names_for_project,
     ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
+        up(args)
 
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=False
-        )
-
-        with (
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=["container1", "container2"],
-            ) as mock_get_container_names_for_project,
-        ):
-            up(args)
-
-            mock_pull_dependency_images.assert_called_once_with(
-                DockerComposeCommand(
-                    full_command=[
-                        "docker",
-                        "compose",
-                        "-p",
-                        "example-service",
-                        "-f",
-                        f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                        "pull",
-                        "clickhouse",
-                        "redis",
-                    ],
-                    project_name="example-service",
-                    config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    services=["clickhouse", "redis"],
-                ),
-                mock.ANY,
-                mock.ANY,
-            )
-
-        mock_run_cmd.assert_called_once_with(
-            [
-                "docker",
-                "compose",
-                "-p",
-                "example-service",
-                "-f",
-                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
-                "clickhouse",
-                "redis",
-                "-d",
-            ],
+        mock_pull_dependency_images.assert_called_once_with(
+            DockerComposeCommand(
+                full_command=[
+                    "docker",
+                    "compose",
+                    "-p",
+                    "example-service",
+                    "-f",
+                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                    "pull",
+                    "clickhouse",
+                    "redis",
+                ],
+                project_name="example-service",
+                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                services=["clickhouse", "redis"],
+            ),
+            mock.ANY,
             mock.ANY,
         )
 
-        mock_get_container_names_for_project.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "clickhouse",
+            "redis",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        mock_create_devservices_network.assert_called_once()
+    mock_get_container_names_for_project.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_create_devservices_network.assert_called_once()
 
-        assert mock_get_non_remote_services.call_count == 1
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
 
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("example-service", "default", StateTables.STARTING_SERVICES),
-                mock.call("example-service", "default", StateTables.STARTED_SERVICES),
-            ]
-        )
-        mock_remove_service_entry.assert_called_once_with(
-            "example-service", StateTables.STARTING_SERVICES
-        )
-        assert State().get_service_repo("example-service") == ServiceRepo(
-            str(service_path), str(service_path / "devservices" / "config.yml")
-        )
+    assert mock_get_non_remote_services.call_count == 1
 
-        mock_check_all_containers_healthy.assert_called_once()
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting 'example-service' dependencies in mode: 'default'"
-            in captured.out.strip()
-        )
-        assert "Starting clickhouse" in captured.out.strip()
-        assert "Starting redis" in captured.out.strip()
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("example-service", "default", StateTables.STARTING_SERVICES),
+            mock.call("example-service", "default", StateTables.STARTED_SERVICES),
+        ]
+    )
+    mock_remove_service_entry.assert_called_once_with(
+        "example-service", StateTables.STARTING_SERVICES
+    )
+    assert State().get_service_repo("example-service") == ServiceRepo(
+        str(service_path), str(service_path / "devservices" / "config.yml")
+    )
+
+    mock_check_all_containers_healthy.assert_called_once()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert (
+        "Starting 'example-service' dependencies in mode: 'default'"
+        in captured.out.strip()
+    )
+    assert "Starting clickhouse" in captured.out.strip()
+    assert "Starting redis" in captured.out.strip()
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -599,132 +593,125 @@ def test_up_docker_compose_container_lookup_error(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=False
+    )
+
     with (
+        pytest.raises(SystemExit),
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=False
-        )
-
-        with (
-            pytest.raises(SystemExit),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                side_effect=DockerComposeError(
-                    command=f"docker compose -p example-service -f {service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME} ps --format {{.Name}}",
-                    returncode=1,
-                    stderr="Error",
-                    stdout="",
-                ),
-            ) as mock_get_container_names_for_project,
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "clickhouse",
-                    "redis",
-                ],
-                project_name="example-service",
-                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["clickhouse", "redis"],
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
             ),
-            mock.ANY,
-            mock.ANY,
-        )
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            side_effect=DockerComposeError(
+                command=f"docker compose -p example-service -f {service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME} ps --format {{.Name}}",
+                returncode=1,
+                stderr="Error",
+                stdout="",
+            ),
+        ) as mock_get_container_names_for_project,
+    ):
+        up(args)
 
-        mock_run_cmd.assert_called_once_with(
-            [
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
                 "docker",
                 "compose",
                 "-p",
                 "example-service",
                 "-f",
                 f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
+                "pull",
                 "clickhouse",
                 "redis",
-                "-d",
             ],
-            mock.ANY,
-        )
+            project_name="example-service",
+            config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["clickhouse", "redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        mock_get_container_names_for_project.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "clickhouse",
+            "redis",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        mock_create_devservices_network.assert_called_once()
+    mock_get_container_names_for_project.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_create_devservices_network.assert_called_once()
 
-        mock_update_service_entry.assert_called_once_with(
-            "example-service", "default", StateTables.STARTING_SERVICES
-        )
-        mock_remove_service_entry.assert_not_called()
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
 
-        mock_check_all_containers_healthy.assert_not_called()
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting 'example-service' dependencies in mode: 'default'"
-            in captured.out.strip()
-        )
-        assert "Starting clickhouse" in captured.out.strip()
-        assert "Starting redis" in captured.out.strip()
-        assert (
-            "Failed to get containers to healthcheck for example-service"
-            in captured.out.strip()
-        )
+    mock_update_service_entry.assert_called_once_with(
+        "example-service", "default", StateTables.STARTING_SERVICES
+    )
+    mock_remove_service_entry.assert_not_called()
+
+    mock_check_all_containers_healthy.assert_not_called()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert (
+        "Starting 'example-service' dependencies in mode: 'default'"
+        in captured.out.strip()
+    )
+    assert "Starting clickhouse" in captured.out.strip()
+    assert "Starting redis" in captured.out.strip()
+    assert (
+        "Failed to get containers to healthcheck for example-service"
+        in captured.out.strip()
+    )
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -747,127 +734,120 @@ def test_up_docker_compose_container_healthcheck_failed(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=False
+    )
+
     with (
+        pytest.raises(SystemExit),
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=False
-        )
-
-        with (
-            pytest.raises(SystemExit),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=["container1", "container2"],
-            ) as mock_get_container_names_for_project,
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "clickhouse",
-                    "redis",
-                ],
-                project_name="example-service",
-                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["clickhouse", "redis"],
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
             ),
-            mock.ANY,
-            mock.ANY,
-        )
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=["container1", "container2"],
+        ) as mock_get_container_names_for_project,
+    ):
+        up(args)
 
-        mock_run_cmd.assert_called_once_with(
-            [
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
                 "docker",
                 "compose",
                 "-p",
                 "example-service",
                 "-f",
                 f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
+                "pull",
                 "clickhouse",
                 "redis",
-                "-d",
             ],
-            mock.ANY,
-        )
+            project_name="example-service",
+            config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["clickhouse", "redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        mock_get_container_names_for_project.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "clickhouse",
+            "redis",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        mock_create_devservices_network.assert_called_once()
+    mock_get_container_names_for_project.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_create_devservices_network.assert_called_once()
 
-        mock_update_service_entry.assert_called_once_with(
-            "example-service", "default", StateTables.STARTING_SERVICES
-        )
-        mock_remove_service_entry.assert_not_called()
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
 
-        mock_check_all_containers_healthy.assert_called_once()
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting 'example-service' dependencies in mode: 'default'"
-            in captured.out.strip()
-        )
-        assert "Starting clickhouse" in captured.out.strip()
-        assert "Starting redis" in captured.out.strip()
-        assert (
-            "Container container1 did not become healthy within 180 seconds."
-            in captured.out.strip()
-        )
+    mock_update_service_entry.assert_called_once_with(
+        "example-service", "default", StateTables.STARTING_SERVICES
+    )
+    mock_remove_service_entry.assert_not_called()
+
+    mock_check_all_containers_healthy.assert_called_once()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert (
+        "Starting 'example-service' dependencies in mode: 'default'"
+        in captured.out.strip()
+    )
+    assert "Starting clickhouse" in captured.out.strip()
+    assert "Starting redis" in captured.out.strip()
+    assert (
+        "Container container1 did not become healthy within 180 seconds."
+        in captured.out.strip()
+    )
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -887,128 +867,117 @@ def test_up_mode_simple(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"], "test": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    args = Namespace(service_name=None, debug=False, mode="test", exclude_local=False)
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"], "test": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="test", exclude_local=False
-        )
-
-        with (
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=["container1", "container2"],
-            ) as mock_get_container_names_for_project,
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "redis",
-                ],
-                project_name="example-service",
-                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["redis"],
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
             ),
-            mock.ANY,
-            mock.ANY,
-        )
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=["container1", "container2"],
+        ) as mock_get_container_names_for_project,
+    ):
+        up(args)
 
-        mock_run_cmd.assert_called_once_with(
-            [
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
                 "docker",
                 "compose",
                 "-p",
                 "example-service",
                 "-f",
                 f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
+                "pull",
                 "redis",
-                "-d",
             ],
-            mock.ANY,
-        )
+            project_name="example-service",
+            config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        mock_get_container_names_for_project.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "redis",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        mock_create_devservices_network.assert_called_once()
+    mock_get_container_names_for_project.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_create_devservices_network.assert_called_once()
 
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("example-service", "test", StateTables.STARTING_SERVICES),
-                mock.call("example-service", "test", StateTables.STARTED_SERVICES),
-            ]
-        )
-        mock_remove_service_entry.assert_called_once_with(
-            "example-service", StateTables.STARTING_SERVICES
-        )
-        mock_check_all_containers_healthy.assert_called_once()
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert (
-            "Starting 'example-service' dependencies in mode: 'test'"
-            in captured.out.strip()
-        )
-        assert "Starting redis" in captured.out.strip()
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
+
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("example-service", "test", StateTables.STARTING_SERVICES),
+            mock.call("example-service", "test", StateTables.STARTED_SERVICES),
+        ]
+    )
+    mock_remove_service_entry.assert_called_once_with(
+        "example-service", StateTables.STARTING_SERVICES
+    )
+    mock_check_all_containers_healthy.assert_called_once()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert (
+        "Starting 'example-service' dependencies in mode: 'test'"
+        in captured.out.strip()
+    )
+    assert "Starting redis" in captured.out.strip()
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -1021,86 +990,78 @@ def test_up_mode_does_not_exist(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with mock.patch(
-        "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-        str(tmp_path / "dependency-dir"),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
             },
-        }
+        },
+    }
 
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
 
-        args = Namespace(
-            service_name=None, debug=False, mode="test", exclude_local=False
-        )
+    args = Namespace(service_name=None, debug=False, mode="test", exclude_local=False)
 
-        with (
-            pytest.raises(SystemExit),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.utils.state.State.get_service_entries",
-                return_value=["example-service"],
+    with (
+        pytest.raises(SystemExit),
+        mock.patch(
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
             ),
-        ):
-            up(args)
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.utils.state.State.get_service_entries",
+            return_value=["example-service"],
+        ),
+    ):
+        up(args)
 
-        mock_pull_dependency_images.assert_not_called()
+    mock_pull_dependency_images.assert_not_called()
 
-        mock_run_cmd.assert_not_called()
+    mock_run_cmd.assert_not_called()
 
-        # Capture the printed output
-        captured = capsys.readouterr()
+    # Capture the printed output
+    captured = capsys.readouterr()
 
-        assert (
-            "ModeDoesNotExistError: Mode 'test' does not exist for service 'example-service'.\nAvailable modes: default"
-            in captured.out.strip()
-        )
+    assert (
+        "ModeDoesNotExistError: Mode 'test' does not exist for service 'example-service'.\nAvailable modes: default"
+        in captured.out.strip()
+    )
 
-        mock_update_service_entry.assert_not_called()
-        mock_remove_service_entry.assert_not_called()
+    mock_update_service_entry.assert_not_called()
+    mock_remove_service_entry.assert_not_called()
 
-        mock_check_all_containers_healthy.assert_not_called()
+    mock_check_all_containers_healthy.assert_not_called()
 
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" not in captured.out.strip()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert (
-            "Starting 'example-service' dependencies in mode: 'test'"
-            not in captured.out.strip()
-        )
-        assert "Starting clickhouse" not in captured.out.strip()
-        assert "Starting redis" not in captured.out.strip()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" not in captured.out.strip()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert (
+        "Starting 'example-service' dependencies in mode: 'test'"
+        not in captured.out.strip()
+    )
+    assert "Starting clickhouse" not in captured.out.strip()
+    assert "Starting redis" not in captured.out.strip()
 
 
 @mock.patch("devservices.commands.up.check_all_containers_healthy")
@@ -1109,111 +1070,100 @@ def test_up_multiple_modes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"], "test": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+
+    args = Namespace(service_name=None, debug=False, mode="test", exclude_local=False)
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\nredis\n",
+            ),
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=["container1", "container2"],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"], "test": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
+        up(args)
 
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
-
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-
-        args = Namespace(
-            service_name=None, debug=False, mode="test", exclude_local=False
-        )
-        with (
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\nredis\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=["container1", "container2"],
-            ),
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "redis",
-                ],
-                project_name="example-service",
-                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["redis"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        mock_run_cmd.assert_called_once_with(
-            [
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
                 "docker",
                 "compose",
                 "-p",
                 "example-service",
                 "-f",
                 f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
+                "pull",
                 "redis",
-                "-d",
             ],
-            mock.ANY,
-        )
+            project_name="example-service",
+            config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        mock_check_all_containers_healthy.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "redis",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        captured = capsys.readouterr()
-        assert (
-            "Starting 'example-service' dependencies in mode: 'test'"
-            in captured.out.strip()
-        )
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert "Starting redis" in captured.out.strip()
+    mock_check_all_containers_healthy.assert_called_once()
+
+    captured = capsys.readouterr()
+    assert (
+        "Starting 'example-service' dependencies in mode: 'test'"
+        in captured.out.strip()
+    )
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert "Starting redis" in captured.out.strip()
 
 
 @mock.patch("devservices.commands.up.check_all_containers_healthy")
@@ -1222,166 +1172,151 @@ def test_up_multiple_modes_overlapping_running_service(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    mock_redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "shared-redis",
+            "dependencies": {},
+            "modes": {"default": []},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"], "test": ["clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+            },
+            "modes": {"default": ["redis"]},
+        },
+    }
+
+    service_path = tmp_path / "code" / "example-service"
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(service_path, config)
+    create_config_file(other_service_path, other_config)
+    os.chdir(service_path)
+
+    state = State()
+    state.update_service_entry(
+        "example-service", "default", StateTables.STARTED_SERVICES
+    )
+    state.update_service_entry("other-service", "default", StateTables.STARTED_SERVICES)
+
+    args = Namespace(
+        service_name="example-service",
+        debug=False,
+        mode="test",
+        exclude_local=False,
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch({"redis": make_zip_bytes(mock_redis_config)}),
         ),
         mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up.run_cmd",
+            return_value=subprocess.CompletedProcess(
+                args=["docker", "compose", "config", "--services"],
+                returncode=0,
+                stdout="clickhouse\n",
+            ),
+        ) as mock_run_cmd,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=["container1", "container2"],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        mock_redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "shared-redis",
-                "dependencies": {},
-                "modes": {"default": []},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"], "test": ["clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                },
-                "modes": {"default": ["redis"]},
-            },
-        }
+        up(args)
 
-        service_path = tmp_path / "code" / "example-service"
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(service_path, config)
-        create_config_file(other_service_path, other_config)
-        os.chdir(service_path)
-
-        state = State()
-        state.update_service_entry(
-            "example-service", "default", StateTables.STARTED_SERVICES
-        )
-        state.update_service_entry(
-            "other-service", "default", StateTables.STARTED_SERVICES
-        )
-
-        args = Namespace(
-            service_name="example-service",
-            debug=False,
-            mode="test",
-            exclude_local=False,
-        )
-
-        with (
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=url_dispatch({"redis": make_zip_bytes(mock_redis_config)}),
-            ),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up.run_cmd",
-                return_value=subprocess.CompletedProcess(
-                    args=["docker", "compose", "config", "--services"],
-                    returncode=0,
-                    stdout="clickhouse\n",
-                ),
-            ) as mock_run_cmd,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=["container1", "container2"],
-            ),
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "example-service",
-                    "-f",
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "clickhouse",
-                ],
-                project_name="example-service",
-                config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["clickhouse"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        mock_run_cmd.assert_called_once_with(
-            [
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
                 "docker",
                 "compose",
                 "-p",
                 "example-service",
                 "-f",
                 f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                "up",
+                "pull",
                 "clickhouse",
-                "-d",
             ],
-            mock.ANY,
-        )
+            project_name="example-service",
+            config_path=f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["clickhouse"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        mock_check_all_containers_healthy.assert_called_once_with(
-            mock.ANY,
-            ["container1", "container2"],
-            timeout=mock.ANY,
-        )
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "example-service",
+            "-f",
+            f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            "up",
+            "clickhouse",
+            "-d",
+        ],
+        mock.ANY,
+    )
 
-        captured = capsys.readouterr()
-        assert (
-            "Starting 'example-service' dependencies in mode: 'test'"
-            in captured.out.strip()
-        )
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert "Starting clickhouse" in captured.out.strip()
+    mock_check_all_containers_healthy.assert_called_once_with(
+        mock.ANY,
+        ["container1", "container2"],
+        timeout=mock.ANY,
+    )
+
+    captured = capsys.readouterr()
+    assert (
+        "Starting 'example-service' dependencies in mode: 'test'"
+        in captured.out.strip()
+    )
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert "Starting clickhouse" in captured.out.strip()
 
 
 @mock.patch("devservices.commands.up.find_matching_service")
@@ -1441,346 +1376,332 @@ def test_up_dependency_set_to_local(
     """
     Test that depending on the exclude_local flag, we will not bring up a dependency if it is set to LOCAL runtime.
     """
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+
+    local_runtime_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "local-runtime-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
+    create_config_file(local_runtime_service_path, local_runtime_config)
+    record_service_repo("local-runtime-service", str(local_runtime_service_path))
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "local-runtime-service": {
+                    "description": "Local runtime service",
+                    "remote": {
+                        "repo_name": "local-runtime-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/local-runtime-service",
+                    },
+                },
+            },
+            "modes": {
+                "default": ["redis", "local-runtime-service"],
+                "other": ["redis", "local-runtime-service"],
+            },
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+    record_service_repo("other-service", str(other_service_path))
+
+    os.chdir(other_service_path)
+
+    state = State()
+    state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="other", exclude_local=exclude_local
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch(
+                {
+                    "redis": make_zip_bytes(redis_config),
+                    "local-runtime-service": make_zip_bytes(local_runtime_config),
+                }
+            ),
         ),
         mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up._bring_up_dependency",
+        ) as mock_bring_up_dependency,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=[],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "redis",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
+        up(args)
 
-        local_runtime_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "local-runtime-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
-
-        local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
-        create_config_file(local_runtime_service_path, local_runtime_config)
-        record_service_repo("local-runtime-service", str(local_runtime_service_path))
-
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "local-runtime-service": {
-                        "description": "Local runtime service",
-                        "remote": {
-                            "repo_name": "local-runtime-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/local-runtime-service",
-                        },
-                    },
-                },
-                "modes": {
-                    "default": ["redis", "local-runtime-service"],
-                    "other": ["redis", "local-runtime-service"],
-                },
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
-        record_service_repo("other-service", str(other_service_path))
-
-        os.chdir(other_service_path)
-
-        state = State()
-        state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="other", exclude_local=exclude_local
+    if exclude_local:
+        mock_pull_dependency_images.assert_called_once_with(
+            DockerComposeCommand(
+                full_command=[
+                    "docker",
+                    "compose",
+                    "-p",
+                    "redis",
+                    "-f",
+                    f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                    "pull",
+                    "redis",
+                ],
+                project_name="redis",
+                config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                services=["redis"],
+            ),
+            mock.ANY,
+            mock.ANY,
+        )
+    else:
+        mock_pull_dependency_images.assert_has_calls(
+            [
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "redis",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "pull",
+                            "redis",
+                        ],
+                        project_name="redis",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
+                ),
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "local-runtime-service",
+                            "-f",
+                            f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "pull",
+                            "clickhouse",
+                        ],
+                        project_name="local-runtime-service",
+                        config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["clickhouse"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
+                ),
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "redis",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "pull",
+                            "redis",
+                        ],
+                        project_name="redis",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
+                ),
+            ]
         )
 
-        with (
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=url_dispatch(
-                    {
-                        "redis": make_zip_bytes(redis_config),
-                        "local-runtime-service": make_zip_bytes(local_runtime_config),
-                    }
-                ),
+    if exclude_local:
+        # local-runtime-service is not started since it is set to runtime LOCAL
+        # this means it should be brought up separately by the user
+        mock_bring_up_dependency.assert_called_once_with(
+            DockerComposeCommand(
+                full_command=[
+                    "docker",
+                    "compose",
+                    "-p",
+                    "redis",
+                    "-f",
+                    f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                    "up",
+                    "redis",
+                    "-d",
+                ],
+                project_name="redis",
+                config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                services=["redis"],
             ),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up._bring_up_dependency",
-            ) as mock_bring_up_dependency,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=[],
-            ),
-        ):
-            up(args)
-
-        if exclude_local:
-            mock_pull_dependency_images.assert_called_once_with(
-                DockerComposeCommand(
-                    full_command=[
-                        "docker",
-                        "compose",
-                        "-p",
-                        "redis",
-                        "-f",
-                        f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                        "pull",
-                        "redis",
-                    ],
-                    project_name="redis",
-                    config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    services=["redis"],
+            mock.ANY,
+            mock.ANY,
+        )
+    else:
+        mock_bring_up_dependency.assert_has_calls(
+            [
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "redis",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "up",
+                            "redis",
+                            "-d",
+                        ],
+                        project_name="redis",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
                 ),
-                mock.ANY,
-                mock.ANY,
-            )
-        else:
-            mock_pull_dependency_images.assert_has_calls(
-                [
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "redis",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "pull",
-                                "redis",
-                            ],
-                            project_name="redis",
-                            config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "local-runtime-service",
+                            "-f",
+                            f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "up",
+                            "clickhouse",
+                            "-d",
+                        ],
+                        project_name="local-runtime-service",
+                        config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["clickhouse"],
                     ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "local-runtime-service",
-                                "-f",
-                                f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "pull",
-                                "clickhouse",
-                            ],
-                            project_name="local-runtime-service",
-                            config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["clickhouse"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "redis",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "pull",
-                                "redis",
-                            ],
-                            project_name="redis",
-                            config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                ]
-            )
-
-        if exclude_local:
-            # local-runtime-service is not started since it is set to runtime LOCAL
-            # this means it should be brought up separately by the user
-            mock_bring_up_dependency.assert_called_once_with(
-                DockerComposeCommand(
-                    full_command=[
-                        "docker",
-                        "compose",
-                        "-p",
-                        "redis",
-                        "-f",
-                        f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                        "up",
-                        "redis",
-                        "-d",
-                    ],
-                    project_name="redis",
-                    config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    services=["redis"],
+                    mock.ANY,
+                    mock.ANY,
                 ),
-                mock.ANY,
-                mock.ANY,
-            )
-        else:
-            mock_bring_up_dependency.assert_has_calls(
-                [
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "redis",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "up",
-                                "redis",
-                                "-d",
-                            ],
-                            project_name="redis",
-                            config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "redis",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "up",
+                            "redis",
+                            "-d",
+                        ],
+                        project_name="redis",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
                     ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "local-runtime-service",
-                                "-f",
-                                f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "up",
-                                "clickhouse",
-                                "-d",
-                            ],
-                            project_name="local-runtime-service",
-                            config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["clickhouse"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "redis",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "up",
-                                "redis",
-                                "-d",
-                            ],
-                            project_name="redis",
-                            config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                ]
-            )
+                    mock.ANY,
+                    mock.ANY,
+                ),
+            ]
+        )
 
-        if exclude_local:
-            mock_update_service_entry.assert_has_calls(
-                [
-                    mock.call("other-service", "other", StateTables.STARTING_SERVICES),
-                    mock.call("other-service", "other", StateTables.STARTED_SERVICES),
-                ]
-            )
-        else:
-            # Even though other-service is being brought up in mode "other", the local-runtime-service should be started in mode "default"
-            mock_update_service_entry.assert_has_calls(
-                [
-                    mock.call("other-service", "other", StateTables.STARTING_SERVICES),
-                    mock.call(
-                        "local-runtime-service",
-                        "default",
-                        StateTables.STARTING_SERVICES,
-                    ),
-                    mock.call(
-                        "local-runtime-service", "default", StateTables.STARTED_SERVICES
-                    ),
-                    mock.call("other-service", "other", StateTables.STARTED_SERVICES),
-                ]
-            )
+    if exclude_local:
+        mock_update_service_entry.assert_has_calls(
+            [
+                mock.call("other-service", "other", StateTables.STARTING_SERVICES),
+                mock.call("other-service", "other", StateTables.STARTED_SERVICES),
+            ]
+        )
+    else:
+        # Even though other-service is being brought up in mode "other", the local-runtime-service should be started in mode "default"
+        mock_update_service_entry.assert_has_calls(
+            [
+                mock.call("other-service", "other", StateTables.STARTING_SERVICES),
+                mock.call(
+                    "local-runtime-service",
+                    "default",
+                    StateTables.STARTING_SERVICES,
+                ),
+                mock.call(
+                    "local-runtime-service", "default", StateTables.STARTED_SERVICES
+                ),
+                mock.call("other-service", "other", StateTables.STARTED_SERVICES),
+            ]
+        )
 
-        captured = capsys.readouterr()
-        if exclude_local:
-            assert (
-                "Starting dependencies with local runtimes..."
-                not in captured.out.strip()
-            ), (
-                "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    captured = capsys.readouterr()
+    if exclude_local:
+        assert (
+            "Starting dependencies with local runtimes..." not in captured.out.strip()
+        ), (
+            "This shouldn't be printed since we don't have any dependencies with local runtimes"
+        )
+        assert (
+            captured.out.strip().count(
+                "Skipping 'local-runtime-service' as it is set to run locally"
             )
-            assert (
-                captured.out.strip().count(
-                    "Skipping 'local-runtime-service' as it is set to run locally"
-                )
-                == 1
+            == 1
+        )
+    else:
+        assert (
+            captured.out.strip().count("Starting dependencies with local runtimes...")
+            == 1
+        ), "This should be printed since we have dependencies with local runtimes"
+        assert (
+            captured.out.strip().count(
+                "Skipping 'local-runtime-service' as it is set to run locally"
             )
-        else:
-            assert (
-                captured.out.strip().count(
-                    "Starting dependencies with local runtimes..."
-                )
-                == 1
-            ), "This should be printed since we have dependencies with local runtimes"
-            assert (
-                captured.out.strip().count(
-                    "Skipping 'local-runtime-service' as it is set to run locally"
-                )
-                == 0
-            )
+            == 0
+        )
 
 
 @mock.patch("devservices.utils.state.State.update_service_entry")
@@ -1794,301 +1715,283 @@ def test_up_nested_dependency_set_to_local(
     """
     Test that depending on the exclude_local flag, we either bring up a nested dependency or not that has a local runtime.
     """
+    local_runtime_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "local-runtime-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+
+    local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
+    create_config_file(local_runtime_service_path, local_runtime_config)
+    record_service_repo("local-runtime-service", str(local_runtime_service_path))
+
+    child_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "child-service",
+            "dependencies": {
+                "local-runtime-service": {
+                    "description": "local-runtime-service",
+                    "remote": {
+                        "repo_name": "local-runtime-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/local-runtime-service",
+                    },
+                },
+                "child-service": {"description": "child-service"},
+            },
+            "modes": {"default": ["local-runtime-service", "child-service"]},
+        },
+        "services": {
+            "child-service": {"image": "child-service:latest"},
+        },
+    }
+
+    child_service_path = tmp_path / "code" / "child-service"
+    create_config_file(child_service_path, child_config)
+    record_service_repo("child-service", str(child_service_path))
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "child-service": {
+                    "description": "child-service",
+                    "remote": {
+                        "repo_name": "child-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/child-service",
+                    },
+                },
+            },
+            "modes": {"default": ["child-service"]},
+        },
+        "services": {
+            "other-service": {"image": "other-service:latest"},
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+    record_service_repo("other-service", str(other_service_path))
+
+    os.chdir(other_service_path)
+
+    state = State()
+    state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=exclude_local
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch(
+                {
+                    "local-runtime-service": make_zip_bytes(local_runtime_config),
+                    "child-service": make_zip_bytes(child_config),
+                }
+            ),
         ),
         mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up._bring_up_dependency",
+        ) as mock_bring_up_dependency,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=[],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        local_runtime_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "local-runtime-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
+        up(args)
 
-        local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
-        create_config_file(local_runtime_service_path, local_runtime_config)
-        record_service_repo("local-runtime-service", str(local_runtime_service_path))
-
-        child_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "child-service",
-                "dependencies": {
-                    "local-runtime-service": {
-                        "description": "local-runtime-service",
-                        "remote": {
-                            "repo_name": "local-runtime-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/local-runtime-service",
-                        },
-                    },
-                    "child-service": {"description": "child-service"},
-                },
-                "modes": {"default": ["local-runtime-service", "child-service"]},
-            },
-            "services": {
-                "child-service": {"image": "child-service:latest"},
-            },
-        }
-
-        child_service_path = tmp_path / "code" / "child-service"
-        create_config_file(child_service_path, child_config)
-        record_service_repo("child-service", str(child_service_path))
-
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "child-service": {
-                        "description": "child-service",
-                        "remote": {
-                            "repo_name": "child-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/child-service",
-                        },
-                    },
-                },
-                "modes": {"default": ["child-service"]},
-            },
-            "services": {
-                "other-service": {"image": "other-service:latest"},
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
-        record_service_repo("other-service", str(other_service_path))
-
-        os.chdir(other_service_path)
-
-        state = State()
-        state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=exclude_local
+    if exclude_local:
+        mock_pull_dependency_images.assert_called_once_with(
+            DockerComposeCommand(
+                full_command=[
+                    "docker",
+                    "compose",
+                    "-p",
+                    "child-service",
+                    "-f",
+                    f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                    "pull",
+                    "child-service",
+                ],
+                project_name="child-service",
+                config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                services=["child-service"],
+            ),
+            mock.ANY,
+            mock.ANY,
+        )
+    else:
+        mock_pull_dependency_images.assert_has_calls(
+            [
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "local-runtime-service",
+                            "-f",
+                            f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "pull",
+                            "redis",
+                        ],
+                        project_name="local-runtime-service",
+                        config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
+                ),
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "child-service",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "pull",
+                            "child-service",
+                        ],
+                        project_name="child-service",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["child-service"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
+                ),
+            ]
         )
 
-        with (
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=url_dispatch(
-                    {
-                        "local-runtime-service": make_zip_bytes(local_runtime_config),
-                        "child-service": make_zip_bytes(child_config),
-                    }
-                ),
+    if exclude_local:
+        # local-runtime-service is not started since it is set to runtime LOCAL
+        # this means it should be brought up separately by the user
+        mock_bring_up_dependency.assert_called_once_with(
+            DockerComposeCommand(
+                full_command=[
+                    "docker",
+                    "compose",
+                    "-p",
+                    "child-service",
+                    "-f",
+                    f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                    "up",
+                    "child-service",
+                    "-d",
+                ],
+                project_name="child-service",
+                config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                services=["child-service"],
             ),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up._bring_up_dependency",
-            ) as mock_bring_up_dependency,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=[],
-            ),
-        ):
-            up(args)
-
-        if exclude_local:
-            mock_pull_dependency_images.assert_called_once_with(
-                DockerComposeCommand(
-                    full_command=[
-                        "docker",
-                        "compose",
-                        "-p",
-                        "child-service",
-                        "-f",
-                        f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                        "pull",
-                        "child-service",
-                    ],
-                    project_name="child-service",
-                    config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    services=["child-service"],
+            mock.ANY,
+            mock.ANY,
+        )
+    else:
+        mock_bring_up_dependency.assert_has_calls(
+            [
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "local-runtime-service",
+                            "-f",
+                            f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "up",
+                            "redis",
+                            "-d",
+                        ],
+                        project_name="local-runtime-service",
+                        config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["redis"],
+                    ),
+                    mock.ANY,
+                    mock.ANY,
                 ),
-                mock.ANY,
-                mock.ANY,
-            )
-        else:
-            mock_pull_dependency_images.assert_has_calls(
-                [
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "local-runtime-service",
-                                "-f",
-                                f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "pull",
-                                "redis",
-                            ],
-                            project_name="local-runtime-service",
-                            config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
+                mock.call(
+                    DockerComposeCommand(
+                        full_command=[
+                            "docker",
+                            "compose",
+                            "-p",
+                            "child-service",
+                            "-f",
+                            f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                            "up",
+                            "child-service",
+                            "-d",
+                        ],
+                        project_name="child-service",
+                        config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                        services=["child-service"],
                     ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "child-service",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "pull",
-                                "child-service",
-                            ],
-                            project_name="child-service",
-                            config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["child-service"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                ]
-            )
-
-        if exclude_local:
-            # local-runtime-service is not started since it is set to runtime LOCAL
-            # this means it should be brought up separately by the user
-            mock_bring_up_dependency.assert_called_once_with(
-                DockerComposeCommand(
-                    full_command=[
-                        "docker",
-                        "compose",
-                        "-p",
-                        "child-service",
-                        "-f",
-                        f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                        "up",
-                        "child-service",
-                        "-d",
-                    ],
-                    project_name="child-service",
-                    config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    services=["child-service"],
+                    mock.ANY,
+                    mock.ANY,
                 ),
-                mock.ANY,
-                mock.ANY,
-            )
-        else:
-            mock_bring_up_dependency.assert_has_calls(
-                [
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "local-runtime-service",
-                                "-f",
-                                f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "up",
-                                "redis",
-                                "-d",
-                            ],
-                            project_name="local-runtime-service",
-                            config_path=f"{tmp_path}/code/local-runtime-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["redis"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                    mock.call(
-                        DockerComposeCommand(
-                            full_command=[
-                                "docker",
-                                "compose",
-                                "-p",
-                                "child-service",
-                                "-f",
-                                f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                                "up",
-                                "child-service",
-                                "-d",
-                            ],
-                            project_name="child-service",
-                            config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                            services=["child-service"],
-                        ),
-                        mock.ANY,
-                        mock.ANY,
-                    ),
-                ]
-            )
+            ]
+        )
 
-        if exclude_local:
-            mock_update_service_entry.assert_has_calls(
-                [
-                    mock.call(
-                        "other-service", "default", StateTables.STARTING_SERVICES
-                    ),
-                    mock.call("other-service", "default", StateTables.STARTED_SERVICES),
-                ]
-            )
-        else:
-            mock_update_service_entry.assert_has_calls(
-                [
-                    mock.call(
-                        "other-service", "default", StateTables.STARTING_SERVICES
-                    ),
-                    mock.call(
-                        "local-runtime-service",
-                        "default",
-                        StateTables.STARTING_SERVICES,
-                    ),
-                    mock.call(
-                        "local-runtime-service", "default", StateTables.STARTED_SERVICES
-                    ),
-                    mock.call("other-service", "default", StateTables.STARTED_SERVICES),
-                ]
-            )
+    if exclude_local:
+        mock_update_service_entry.assert_has_calls(
+            [
+                mock.call("other-service", "default", StateTables.STARTING_SERVICES),
+                mock.call("other-service", "default", StateTables.STARTED_SERVICES),
+            ]
+        )
+    else:
+        mock_update_service_entry.assert_has_calls(
+            [
+                mock.call("other-service", "default", StateTables.STARTING_SERVICES),
+                mock.call(
+                    "local-runtime-service",
+                    "default",
+                    StateTables.STARTING_SERVICES,
+                ),
+                mock.call(
+                    "local-runtime-service", "default", StateTables.STARTED_SERVICES
+                ),
+                mock.call("other-service", "default", StateTables.STARTED_SERVICES),
+            ]
+        )
 
-        captured = capsys.readouterr()
-        if exclude_local:
-            assert (
-                "Starting dependencies with local runtimes..."
-                not in captured.out.strip()
-            ), (
-                "This shouldn't be printed since we don't have any dependencies with local runtimes"
-            )
-            assert (
-                captured.out.strip().count(
-                    "Skipping 'local-runtime-service' as it is set to run locally"
-                )
-                == 1
-            )
-        else:
-            assert (
-                "Starting dependencies with local runtimes..." in captured.out.strip()
-            ), "This should be printed since we have dependencies with local runtimes"
-            assert (
+    captured = capsys.readouterr()
+    if exclude_local:
+        assert (
+            "Starting dependencies with local runtimes..." not in captured.out.strip()
+        ), (
+            "This shouldn't be printed since we don't have any dependencies with local runtimes"
+        )
+        assert (
+            captured.out.strip().count(
                 "Skipping 'local-runtime-service' as it is set to run locally"
-                not in captured.out.strip()
-            ), (
-                "This shouldn't be printed since local-runtime-service is being brought up"
             )
+            == 1
+        )
+    else:
+        assert "Starting dependencies with local runtimes..." in captured.out.strip(), (
+            "This should be printed since we have dependencies with local runtimes"
+        )
+        assert (
+            "Skipping 'local-runtime-service' as it is set to run locally"
+            not in captured.out.strip()
+        ), "This shouldn't be printed since local-runtime-service is being brought up"
 
 
 @mock.patch("devservices.utils.state.State.update_service_entry")
@@ -2103,171 +2006,158 @@ def test_up_does_not_bring_up_nested_dependency_if_set_to_local_and_mode_does_no
     Test that we do not bring up a nested dependency if it is set to LOCAL runtime and assuming the mode does not contain it,
     it should NOT write a warning to the console, no matter if exclude_local is True or False.
     """
+    local_runtime_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "local-runtime-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+
+    child_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "child-service",
+            "dependencies": {
+                "local-runtime-service": {
+                    "description": "local-runtime-service",
+                    "remote": {
+                        "repo_name": "local-runtime-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/local-runtime-service",
+                    },
+                },
+                "child-service": {"description": "child-service"},
+            },
+            "modes": {
+                "default": ["child-service"],
+                "other": ["local-runtime-service"],
+            },
+        },
+        "services": {
+            "child-service": {"image": "child-service:latest"},
+        },
+    }
+
+    child_service_path = tmp_path / "code" / "child-service"
+    create_config_file(child_service_path, child_config)
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "child-service": {
+                    "description": "child-service",
+                    "remote": {
+                        "repo_name": "child-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/child-service",
+                    },
+                },
+            },
+            "modes": {"default": ["child-service"]},
+        },
+        "services": {
+            "other-service": {"image": "other-service:latest"},
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+
+    os.chdir(other_service_path)
+
+    state = State()
+    state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=exclude_local
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch(
+                {
+                    "local-runtime-service": make_zip_bytes(local_runtime_config),
+                    "child-service": make_zip_bytes(child_config),
+                }
+            ),
         ),
         mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up._bring_up_dependency",
+        ) as mock_bring_up_dependency,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=[],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        local_runtime_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "local-runtime-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
+        up(args)
 
-        child_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "child-service",
-                "dependencies": {
-                    "local-runtime-service": {
-                        "description": "local-runtime-service",
-                        "remote": {
-                            "repo_name": "local-runtime-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/local-runtime-service",
-                        },
-                    },
-                    "child-service": {"description": "child-service"},
-                },
-                "modes": {
-                    "default": ["child-service"],
-                    "other": ["local-runtime-service"],
-                },
-            },
-            "services": {
-                "child-service": {"image": "child-service:latest"},
-            },
-        }
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
+                "docker",
+                "compose",
+                "-p",
+                "child-service",
+                "-f",
+                f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                "pull",
+                "child-service",
+            ],
+            project_name="child-service",
+            config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["child-service"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        child_service_path = tmp_path / "code" / "child-service"
-        create_config_file(child_service_path, child_config)
+    # local-runtime-service is not started since it is set to runtime LOCAL
+    # this means it should be brought up separately by the user
+    mock_bring_up_dependency.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
+                "docker",
+                "compose",
+                "-p",
+                "child-service",
+                "-f",
+                f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                "up",
+                "child-service",
+                "-d",
+            ],
+            project_name="child-service",
+            config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["child-service"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "child-service": {
-                        "description": "child-service",
-                        "remote": {
-                            "repo_name": "child-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/child-service",
-                        },
-                    },
-                },
-                "modes": {"default": ["child-service"]},
-            },
-            "services": {
-                "other-service": {"image": "other-service:latest"},
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("other-service", "default", StateTables.STARTING_SERVICES),
+            mock.call("other-service", "default", StateTables.STARTED_SERVICES),
+        ]
+    )
 
-        os.chdir(other_service_path)
-
-        state = State()
-        state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=exclude_local
-        )
-
-        with (
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=url_dispatch(
-                    {
-                        "local-runtime-service": make_zip_bytes(local_runtime_config),
-                        "child-service": make_zip_bytes(child_config),
-                    }
-                ),
-            ),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up._bring_up_dependency",
-            ) as mock_bring_up_dependency,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=[],
-            ),
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "child-service",
-                    "-f",
-                    f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "child-service",
-                ],
-                project_name="child-service",
-                config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["child-service"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        # local-runtime-service is not started since it is set to runtime LOCAL
-        # this means it should be brought up separately by the user
-        mock_bring_up_dependency.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "child-service",
-                    "-f",
-                    f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "up",
-                    "child-service",
-                    "-d",
-                ],
-                project_name="child-service",
-                config_path=f"{tmp_path}/dependency-dir/v1/child-service/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["child-service"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("other-service", "default", StateTables.STARTING_SERVICES),
-                mock.call("other-service", "default", StateTables.STARTED_SERVICES),
-            ]
-        )
-
-        captured = capsys.readouterr()
-        assert (
-            "Skipping 'local-runtime-service' as it is set to run locally"
-            not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since local-runtime-service is not being brought up"
-        )
+    captured = capsys.readouterr()
+    assert (
+        "Skipping 'local-runtime-service' as it is set to run locally"
+        not in captured.out.strip()
+    ), "This shouldn't be printed since local-runtime-service is not being brought up"
 
 
 @mock.patch("devservices.utils.state.State.update_service_entry")
@@ -2282,183 +2172,170 @@ def test_up_does_not_bring_up_dependency_if_set_to_local_and_mode_does_not_conta
     Test that we do not bring up a dependency if it is set to LOCAL runtime especially if the mode does not contain it,
     and assuming the mode does not contain it, it should NOT write a warning to the console, no matter if exclude_local is True or False.
     """
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+            },
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+
+    local_runtime_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "local-runtime-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "clickhouse": {"description": "Clickhouse"},
+            },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
+            },
+        },
+    }
+
+    local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
+    create_config_file(local_runtime_service_path, local_runtime_config)
+
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": {
+                    "description": "Redis",
+                    "remote": {
+                        "repo_name": "redis",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/redis",
+                    },
+                },
+                "local-runtime-service": {
+                    "description": "Local runtime service",
+                    "remote": {
+                        "repo_name": "local-runtime-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/local-runtime-service",
+                    },
+                },
+            },
+            "modes": {
+                "default": ["redis"],
+                "other-mode": ["local-runtime-service"],
+            },
+        },
+    }
+    other_service_path = tmp_path / "code" / "other-service"
+    create_config_file(other_service_path, other_config)
+
+    os.chdir(other_service_path)
+
+    state = State()
+    state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
+
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=exclude_local
+    )
+
     with (
         mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch(
+                {
+                    "redis": make_zip_bytes(redis_config),
+                    "local-runtime-service": make_zip_bytes(local_runtime_config),
+                }
+            ),
         ),
         mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
+            "devservices.commands.up._pull_dependency_images",
+        ) as mock_pull_dependency_images,
+        mock.patch(
+            "devservices.commands.up._bring_up_dependency",
+        ) as mock_bring_up_dependency,
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=[],
         ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
-        redis_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "redis",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
-            },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
+        up(args)
 
-        local_runtime_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "local-runtime-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
-            },
-            "services": {
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
-            },
-        }
+    mock_pull_dependency_images.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
+                "docker",
+                "compose",
+                "-p",
+                "redis",
+                "-f",
+                f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                "pull",
+                "redis",
+            ],
+            project_name="redis",
+            config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
-        create_config_file(local_runtime_service_path, local_runtime_config)
+    # local-runtime-service is not started since not only is it not in the mode, it is also set to runtime LOCAL
+    # which means it would be brought up separately by the user
+    mock_bring_up_dependency.assert_called_once_with(
+        DockerComposeCommand(
+            full_command=[
+                "docker",
+                "compose",
+                "-p",
+                "redis",
+                "-f",
+                f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                "up",
+                "redis",
+                "-d",
+            ],
+            project_name="redis",
+            config_path=f"{constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR}/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+            services=["redis"],
+        ),
+        mock.ANY,
+        mock.ANY,
+    )
 
-        other_config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "other-service",
-                "dependencies": {
-                    "redis": {
-                        "description": "Redis",
-                        "remote": {
-                            "repo_name": "redis",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/redis",
-                        },
-                    },
-                    "local-runtime-service": {
-                        "description": "Local runtime service",
-                        "remote": {
-                            "repo_name": "local-runtime-service",
-                            "branch": "main",
-                            "repo_link": "https://github.com/getsentry/local-runtime-service",
-                        },
-                    },
-                },
-                "modes": {
-                    "default": ["redis"],
-                    "other-mode": ["local-runtime-service"],
-                },
-            },
-        }
-        other_service_path = tmp_path / "code" / "other-service"
-        create_config_file(other_service_path, other_config)
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("other-service", "default", StateTables.STARTING_SERVICES),
+            mock.call("other-service", "default", StateTables.STARTED_SERVICES),
+        ]
+    )
 
-        os.chdir(other_service_path)
-
-        state = State()
-        state.update_service_runtime("local-runtime-service", ServiceRuntime.LOCAL)
-
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=exclude_local
-        )
-
-        with (
-            mock.patch(
-                "devservices.utils.dependencies.urllib.request.urlopen",
-                side_effect=url_dispatch(
-                    {
-                        "redis": make_zip_bytes(redis_config),
-                        "local-runtime-service": make_zip_bytes(local_runtime_config),
-                    }
-                ),
-            ),
-            mock.patch(
-                "devservices.commands.up._pull_dependency_images",
-            ) as mock_pull_dependency_images,
-            mock.patch(
-                "devservices.commands.up._bring_up_dependency",
-            ) as mock_bring_up_dependency,
-            mock.patch(
-                "devservices.commands.up.get_container_names_for_project",
-                return_value=[],
-            ),
-        ):
-            up(args)
-
-        mock_pull_dependency_images.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "redis",
-                    "-f",
-                    f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "pull",
-                    "redis",
-                ],
-                project_name="redis",
-                config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["redis"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        # local-runtime-service is not started since not only is it not in the mode, it is also set to runtime LOCAL
-        # which means it would be brought up separately by the user
-        mock_bring_up_dependency.assert_called_once_with(
-            DockerComposeCommand(
-                full_command=[
-                    "docker",
-                    "compose",
-                    "-p",
-                    "redis",
-                    "-f",
-                    f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    "up",
-                    "redis",
-                    "-d",
-                ],
-                project_name="redis",
-                config_path=f"{tmp_path}/dependency-dir/v1/redis/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                services=["redis"],
-            ),
-            mock.ANY,
-            mock.ANY,
-        )
-
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("other-service", "default", StateTables.STARTING_SERVICES),
-                mock.call("other-service", "default", StateTables.STARTED_SERVICES),
-            ]
-        )
-
-        captured = capsys.readouterr()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since other-service isn't being brought up in a mode that includes local-runtime-service"
-        )
-        assert (
-            "Skipping 'local-runtime-service' as it is set to run locally"
-            not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since other-service isn't being brought up in a mode that includes local-runtime-service"
-        )
+    captured = capsys.readouterr()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since other-service isn't being brought up in a mode that includes local-runtime-service"
+    )
+    assert (
+        "Skipping 'local-runtime-service' as it is set to run locally"
+        not in captured.out.strip()
+    ), (
+        "This shouldn't be printed since other-service isn't being brought up in a mode that includes local-runtime-service"
+    )
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -2482,76 +2359,67 @@ def test_up_supervisor_program(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "supervisor-program": {"description": "Supervisor program"},
-                },
-                "modes": {"default": ["supervisor-program"]},
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "supervisor-program": {"description": "Supervisor program"},
             },
-            "x-programs": {
-                "supervisor-program": {
-                    "command": "python run program",
-                }
-            },
-            "services": {},
-        }
+            "modes": {"default": ["supervisor-program"]},
+        },
+        "x-programs": {
+            "supervisor-program": {
+                "command": "python run program",
+            }
+        },
+        "services": {},
+    }
 
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
 
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=False
-        )
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=False
+    )
 
-        up(args)
+    up(args)
 
-        mock_create_devservices_network.assert_called_once()
+    mock_create_devservices_network.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
 
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("example-service", "default", StateTables.STARTING_SERVICES),
-                mock.call("example-service", "default", StateTables.STARTED_SERVICES),
-            ]
-        )
-        mock_remove_service_entry.assert_called_once_with(
-            "example-service", StateTables.STARTING_SERVICES
-        )
-        mock_check_all_containers_healthy.assert_called_once()
-        mock_start_supervisor_daemon.assert_called_once()
-        mock_start_process.assert_called_once_with("supervisor-program")
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert (
-            "Starting 'example-service' dependencies in mode: 'default'"
-            in captured.out.strip()
-        )
-        assert "Starting supervisor daemon" in captured.out.strip()
-        assert "Starting supervisor-program" in captured.out.strip()
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("example-service", "default", StateTables.STARTING_SERVICES),
+            mock.call("example-service", "default", StateTables.STARTED_SERVICES),
+        ]
+    )
+    mock_remove_service_entry.assert_called_once_with(
+        "example-service", StateTables.STARTING_SERVICES
+    )
+    mock_check_all_containers_healthy.assert_called_once()
+    mock_start_supervisor_daemon.assert_called_once()
+    mock_start_process.assert_called_once_with("supervisor-program")
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert (
+        "Starting 'example-service' dependencies in mode: 'default'"
+        in captured.out.strip()
+    )
+    assert "Starting supervisor daemon" in captured.out.strip()
+    assert "Starting supervisor-program" in captured.out.strip()
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -2578,74 +2446,65 @@ def test_up_supervisor_program_error(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "example-service",
-                "dependencies": {
-                    "supervisor-program": {"description": "Supervisor program"},
-                },
-                "modes": {"default": ["supervisor-program"]},
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {
+                "supervisor-program": {"description": "Supervisor program"},
             },
-            "x-programs": {
-                "supervisor-program": {
-                    "command": "python run program",
-                }
-            },
-            "services": {},
-        }
+            "modes": {"default": ["supervisor-program"]},
+        },
+        "x-programs": {
+            "supervisor-program": {
+                "command": "python run program",
+            }
+        },
+        "services": {},
+    }
 
-        service_path = tmp_path / "example-service"
-        create_config_file(service_path, config)
-        os.chdir(service_path)
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
 
-        args = Namespace(
-            service_name=None, debug=False, mode="default", exclude_local=False
-        )
+    args = Namespace(
+        service_name=None, debug=False, mode="default", exclude_local=False
+    )
 
-        with pytest.raises(SystemExit):
-            up(args)
+    with pytest.raises(SystemExit):
+        up(args)
 
-        mock_create_devservices_network.assert_called_once()
+    mock_create_devservices_network.assert_called_once()
 
-        mock_get_non_remote_services.assert_has_calls(
-            [
-                mock.call(
-                    f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
-                    mock.ANY,
-                ),
-            ]
-        )
+    mock_get_non_remote_services.assert_has_calls(
+        [
+            mock.call(
+                f"{service_path}/{DEVSERVICES_DIR_NAME}/{CONFIG_FILE_NAME}",
+                mock.ANY,
+            ),
+        ]
+    )
 
-        mock_update_service_entry.assert_has_calls(
-            [
-                mock.call("example-service", "default", StateTables.STARTING_SERVICES),
-            ]
-        )
-        mock_remove_service_entry.assert_not_called()
-        mock_check_all_containers_healthy.assert_called_once()
-        mock_start_supervisor_daemon.assert_called_once()
-        mock_start_process.assert_not_called()
-        captured = capsys.readouterr()
-        assert "Retrieving dependencies" in captured.out.strip()
-        assert (
-            "Starting dependencies with local runtimes..." not in captured.out.strip()
-        ), (
-            "This shouldn't be printed since we don't have any dependencies with local runtimes"
-        )
-        assert (
-            "Starting 'example-service' dependencies in mode: 'default'"
-            in captured.out.strip()
-        )
-        assert "Starting supervisor daemon" in captured.out.strip()
-        assert "Error starting supervisor daemon" in captured.out.strip()
+    mock_update_service_entry.assert_has_calls(
+        [
+            mock.call("example-service", "default", StateTables.STARTING_SERVICES),
+        ]
+    )
+    mock_remove_service_entry.assert_not_called()
+    mock_check_all_containers_healthy.assert_called_once()
+    mock_start_supervisor_daemon.assert_called_once()
+    mock_start_process.assert_not_called()
+    captured = capsys.readouterr()
+    assert "Retrieving dependencies" in captured.out.strip()
+    assert "Starting dependencies with local runtimes..." not in captured.out.strip(), (
+        "This shouldn't be printed since we don't have any dependencies with local runtimes"
+    )
+    assert (
+        "Starting 'example-service' dependencies in mode: 'default'"
+        in captured.out.strip()
+    )
+    assert "Starting supervisor daemon" in captured.out.strip()
+    assert "Error starting supervisor daemon" in captured.out.strip()
 
 
 @mock.patch("devservices.utils.supervisor.SupervisorManager.start_supervisor_daemon")
@@ -2904,22 +2763,13 @@ def test_up_local_runtime_dependency_toggled_before_upgrade(
     }
     create_config_file(coderoot / "local-runtime-service", local_runtime_config)
     create_config_file(coderoot / "other-service", other_config)
-    state_db_file = tmp_path / "state"
+    state_db_file = Path(constants.STATE_DB_FILE)
     write_pre_repo_state_db(
         state_db_file,
         runtimes={"local-runtime-service": ServiceRuntime.LOCAL.value},
     )
     os.chdir(coderoot / "other-service")
     with (
-        mock.patch(
-            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch(
-            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)),
         mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
             side_effect=url_dispatch(

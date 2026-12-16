@@ -102,6 +102,7 @@ def write_pre_repo_state_db(
     started maps a service name to its mode, and runtimes maps it to its runtime.
     The schema is copied from devservices/utils/state.py before schema version 1.
     """
+    Path(state_db_file).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(state_db_file)
     for table in ("started_services", "starting_services"):
         conn.execute(

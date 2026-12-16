@@ -39,60 +39,52 @@ def test_logs_no_specified_service_not_running(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service
-        test_service_repo_path = tmp_path / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
+    test_service_repo_path = tmp_path / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
             },
-        }
-        create_config_file(test_service_repo_path, config)
+        },
+    }
+    create_config_file(test_service_repo_path, config)
 
-        # Change to the service directory and run logs
-        os.chdir(test_service_repo_path)
-        args = Namespace(service_name=None)
-        mock_get_service_entries.return_value = []
+    # Change to the service directory and run logs
+    os.chdir(test_service_repo_path)
+    args = Namespace(service_name=None)
+    mock_get_service_entries.return_value = []
 
-        logs(args)
+    logs(args)
 
-        mock_get_service_entries.assert_has_calls(
-            [
-                mock.call(
-                    StateTables.STARTING_SERVICES,
-                ),
-                mock.call(
-                    StateTables.STARTED_SERVICES,
-                ),
-            ]
-        )
-        mock_install_and_verify_dependencies.assert_not_called()
-        mock_get_docker_compose_commands_to_run.assert_not_called()
+    mock_get_service_entries.assert_has_calls(
+        [
+            mock.call(
+                StateTables.STARTING_SERVICES,
+            ),
+            mock.call(
+                StateTables.STARTED_SERVICES,
+            ),
+        ]
+    )
+    mock_install_and_verify_dependencies.assert_not_called()
+    mock_get_docker_compose_commands_to_run.assert_not_called()
 
-        captured = capsys.readouterr()
-        assert (
-            f"{Color.YELLOW}Service test-service is not running{Color.RESET}\n"
-            == captured.out
-        )
+    captured = capsys.readouterr()
+    assert (
+        f"{Color.YELLOW}Service test-service is not running{Color.RESET}\n"
+        == captured.out
+    )
 
 
 @mock.patch("devservices.commands.logs.run_cmd")
@@ -107,93 +99,85 @@ def test_logs_no_specified_service_success(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service
-        test_service_repo_path = tmp_path / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "clickhouse": {"description": "Clickhouse"},
-                },
-                "modes": {"default": ["redis", "clickhouse"]},
+    test_service_repo_path = tmp_path / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "clickhouse": {"description": "Clickhouse"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "clickhouse": {
-                    "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
-                },
+            "modes": {"default": ["redis", "clickhouse"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "clickhouse": {
+                "image": "altinity/clickhouse-server:23.8.11.29.altinitystable"
             },
-        }
-        create_config_file(test_service_repo_path, config)
+        },
+    }
+    create_config_file(test_service_repo_path, config)
 
-        # Change to the service directory and run logs
-        os.chdir(test_service_repo_path)
-        args = Namespace(service_name=None)
-        mock_install_and_verify_dependencies.return_value = set()
-        mock_get_service_entries.return_value = ["test-service"]
-        mock_get_non_remote_services.return_value = {"redis", "clickhouse"}
-        mock_run_cmd.return_value = subprocess.CompletedProcess(
-            args=[
-                "docker",
-                "compose",
-                "-p",
-                "test-service",
-                "-f",
-                str(test_service_repo_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME),
-                "logs",
-                "clickhouse",
-                "redis",
-                "--timestamps",
-                "-n",
-                "100",
-            ],
-            returncode=0,
-            stdout="redis and clickhouse log output",
-        )
+    # Change to the service directory and run logs
+    os.chdir(test_service_repo_path)
+    args = Namespace(service_name=None)
+    mock_install_and_verify_dependencies.return_value = set()
+    mock_get_service_entries.return_value = ["test-service"]
+    mock_get_non_remote_services.return_value = {"redis", "clickhouse"}
+    mock_run_cmd.return_value = subprocess.CompletedProcess(
+        args=[
+            "docker",
+            "compose",
+            "-p",
+            "test-service",
+            "-f",
+            str(test_service_repo_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME),
+            "logs",
+            "clickhouse",
+            "redis",
+            "--timestamps",
+            "-n",
+            "100",
+        ],
+        returncode=0,
+        stdout="redis and clickhouse log output",
+    )
 
-        logs(args)
+    logs(args)
 
-        mock_get_service_entries.assert_has_calls(
-            [
-                mock.call(
-                    StateTables.STARTING_SERVICES,
-                ),
-                mock.call(
-                    StateTables.STARTED_SERVICES,
-                ),
-            ]
-        )
-        mock_install_and_verify_dependencies.assert_called_once()
-        mock_run_cmd.assert_called_once_with(
-            [
-                "docker",
-                "compose",
-                "-p",
-                "test-service",
-                "-f",
-                str(test_service_repo_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME),
-                "logs",
-                "clickhouse",
-                "redis",
-                "--timestamps",
-                "-n",
-                "100",
-            ],
-            mock.ANY,
-        )
+    mock_get_service_entries.assert_has_calls(
+        [
+            mock.call(
+                StateTables.STARTING_SERVICES,
+            ),
+            mock.call(
+                StateTables.STARTED_SERVICES,
+            ),
+        ]
+    )
+    mock_install_and_verify_dependencies.assert_called_once()
+    mock_run_cmd.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "-p",
+            "test-service",
+            "-f",
+            str(test_service_repo_path / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME),
+            "logs",
+            "clickhouse",
+            "redis",
+            "--timestamps",
+            "-n",
+            "100",
+        ],
+        mock.ANY,
+    )
 
-        captured = capsys.readouterr()
-        assert captured.out.endswith("redis and clickhouse log output\n")
+    captured = capsys.readouterr()
+    assert captured.out.endswith("redis and clickhouse log output\n")
 
 
 def test_logs_no_config_file(
@@ -220,39 +204,36 @@ def test_logs_config_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        # Create an invalid config file
-        test_service_repo_path = tmp_path / "code" / "test-service"
-        create_mock_git_repo("invalid_repo", test_service_repo_path)
-        record_service_repo("test-service", str(test_service_repo_path))
-        os.chdir(tmp_path)
+    test_service_repo_path = tmp_path / "code" / "test-service"
+    create_mock_git_repo("invalid_repo", test_service_repo_path)
+    record_service_repo("test-service", str(test_service_repo_path))
+    os.chdir(tmp_path)
 
-        args = Namespace(service_name="test-service")
+    args = Namespace(service_name="test-service")
 
-        with pytest.raises(SystemExit):
-            logs(args)
+    with pytest.raises(SystemExit):
+        logs(args)
 
-        captured = capsys.readouterr()
-        assert f"{test_service_repo_path} was found with an invalid config" in (
-            captured.out
-        )
+    captured = capsys.readouterr()
+    assert f"{test_service_repo_path} was found with an invalid config" in (
+        captured.out
+    )
 
 
 def test_logs_service_not_found_error(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
-        os.chdir(tmp_path)
+    os.chdir(tmp_path)
 
-        args = Namespace(service_name="nonexistent-service")
+    args = Namespace(service_name="nonexistent-service")
 
-        with pytest.raises(SystemExit):
-            logs(args)
+    with pytest.raises(SystemExit):
+        logs(args)
 
-        captured = capsys.readouterr()
-        assert captured.out.startswith(
-            f"{Color.RED}Service 'nonexistent-service' not found."
-        )
+    captured = capsys.readouterr()
+    assert captured.out.startswith(
+        f"{Color.RED}Service 'nonexistent-service' not found."
+    )
 
 
 @mock.patch("devservices.utils.state.State.get_service_entries")
@@ -263,49 +244,41 @@ def test_logs_dependency_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service
-        test_service_repo_path = tmp_path / "code" / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
+    test_service_repo_path = tmp_path / "code" / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        create_config_file(test_service_repo_path, config)
-        record_service_repo("test-service", str(test_service_repo_path))
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    create_config_file(test_service_repo_path, config)
+    record_service_repo("test-service", str(test_service_repo_path))
 
-        args = Namespace(service_name="test-service")
-        mock_get_service_entries.return_value = ["test-service"]
-        mock_install_and_verify_dependencies.side_effect = DependencyError(
-            repo_name="test-service",
-            repo_link=str(tmp_path),
-            branch="main",
-            stderr="Dependency installation failed",
-        )
+    args = Namespace(service_name="test-service")
+    mock_get_service_entries.return_value = ["test-service"]
+    mock_install_and_verify_dependencies.side_effect = DependencyError(
+        repo_name="test-service",
+        repo_link=str(tmp_path),
+        branch="main",
+        stderr="Dependency installation failed",
+    )
 
-        with pytest.raises(SystemExit):
-            logs(args)
+    with pytest.raises(SystemExit):
+        logs(args)
 
-        captured = capsys.readouterr()
-        assert (
-            f"{Color.RED}DependencyError: test-service ({tmp_path}) on main. If this error persists, try running `devservices purge`{Color.RESET}\n"
-            == captured.out
-        )
+    captured = capsys.readouterr()
+    assert (
+        f"{Color.RED}DependencyError: test-service ({tmp_path}) on main. If this error persists, try running `devservices purge`{Color.RESET}\n"
+        == captured.out
+    )
 
 
 @mock.patch("devservices.commands.logs._logs")
@@ -318,50 +291,42 @@ def test_logs_docker_compose_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service
-        test_service_repo_path = tmp_path / "code" / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                },
-                "modes": {"default": ["redis"]},
+    test_service_repo_path = tmp_path / "code" / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-            },
-        }
-        create_config_file(test_service_repo_path, config)
-        record_service_repo("test-service", str(test_service_repo_path))
+            "modes": {"default": ["redis"]},
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    create_config_file(test_service_repo_path, config)
+    record_service_repo("test-service", str(test_service_repo_path))
 
-        args = Namespace(service_name="test-service")
-        mock_get_service_entries.return_value = ["test-service"]
-        mock_install_and_verify_dependencies.return_value = set()
-        mock_logs.side_effect = DockerComposeError(
-            command="docker compose logs",
-            returncode=1,
-            stdout="",
-            stderr="stderr_output",
-        )
+    args = Namespace(service_name="test-service")
+    mock_get_service_entries.return_value = ["test-service"]
+    mock_install_and_verify_dependencies.return_value = set()
+    mock_logs.side_effect = DockerComposeError(
+        command="docker compose logs",
+        returncode=1,
+        stdout="",
+        stderr="stderr_output",
+    )
 
-        with pytest.raises(SystemExit):
-            logs(args)
+    with pytest.raises(SystemExit):
+        logs(args)
 
-        captured = capsys.readouterr()
-        assert (
-            f"{Color.RED}Failed to get logs for test-service: stderr_output{Color.RESET}\n"
-            == captured.out
-        )
+    captured = capsys.readouterr()
+    assert (
+        f"{Color.RED}Failed to get logs for test-service: stderr_output{Color.RESET}\n"
+        == captured.out
+    )
 
 
 @mock.patch("devservices.commands.logs._supervisor_logs")
@@ -376,69 +341,61 @@ def test_logs_with_supervisor_dependencies(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service with supervisor dependencies
-        test_service_repo_path = tmp_path / "code" / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis", "dependency_type": "compose"},
-                    "worker": {
-                        "description": "Worker",
-                        "dependency_type": "supervisor",
-                    },
-                },
-                "modes": {"default": ["redis", "worker"]},
-            },
-            "x-programs": {
+    test_service_repo_path = tmp_path / "code" / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis", "dependency_type": "compose"},
                 "worker": {
-                    "command": "python run worker",
+                    "description": "Worker",
+                    "dependency_type": "supervisor",
                 },
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
+            "modes": {"default": ["redis", "worker"]},
+        },
+        "x-programs": {
+            "worker": {
+                "command": "python run worker",
             },
-        }
-        create_config_file(test_service_repo_path, config)
-        record_service_repo("test-service", str(test_service_repo_path))
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+        },
+    }
+    create_config_file(test_service_repo_path, config)
+    record_service_repo("test-service", str(test_service_repo_path))
 
-        args = Namespace(service_name="test-service")
-        mock_get_service_entries.return_value = ["test-service"]
-        mock_install_and_verify_dependencies.return_value = set()
-        mock_logs.return_value = (
-            [
-                subprocess.CompletedProcess(
-                    args=["docker", "compose", "logs"],
-                    returncode=0,
-                    stdout="docker logs output",
-                )
-            ],
-            [],
-        )
-        mock_supervisor_logs.return_value = {"worker": "supervisor worker logs output"}
+    args = Namespace(service_name="test-service")
+    mock_get_service_entries.return_value = ["test-service"]
+    mock_install_and_verify_dependencies.return_value = set()
+    mock_logs.return_value = (
+        [
+            subprocess.CompletedProcess(
+                args=["docker", "compose", "logs"],
+                returncode=0,
+                stdout="docker logs output",
+            )
+        ],
+        [],
+    )
+    mock_supervisor_logs.return_value = {"worker": "supervisor worker logs output"}
 
-        logs(args)
+    logs(args)
 
-        # Verify that supervisor logs were called with the right service
-        mock_supervisor_logs.assert_called_once()
-        supervisor_call_args = mock_supervisor_logs.call_args[0]
-        assert supervisor_call_args[0].name == "test-service"
-        assert supervisor_call_args[1] == ["worker"]
+    # Verify that supervisor logs were called with the right service
+    mock_supervisor_logs.assert_called_once()
+    supervisor_call_args = mock_supervisor_logs.call_args[0]
+    assert supervisor_call_args[0].name == "test-service"
+    assert supervisor_call_args[1] == ["worker"]
 
-        captured = capsys.readouterr()
-        assert (
-            "docker logs output\n=== Logs for supervisor program: worker ===\nsupervisor worker logs output\n"
-            == captured.out
-        )
+    captured = capsys.readouterr()
+    assert (
+        "docker logs output\n=== Logs for supervisor program: worker ===\nsupervisor worker logs output\n"
+        == captured.out
+    )
 
 
 @mock.patch("devservices.commands.logs.SupervisorManager")
@@ -565,52 +522,44 @@ def test_logs_with_active_modes(
     mock_get_active_modes: mock.Mock,
     tmp_path: Path,
 ) -> None:
-    with (
-        mock.patch(
-            "devservices.commands.logs.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
-            str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-    ):
-        # Create a test service with multiple modes
-        test_service_repo_path = tmp_path / "code" / "test-service"
-        create_mock_git_repo("blank_repo", test_service_repo_path)
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "redis": {"description": "Redis"},
-                    "postgres": {"description": "Postgres"},
-                },
-                "modes": {
-                    "default": ["redis"],
-                    "full": ["redis", "postgres"],
-                },
+    test_service_repo_path = tmp_path / "code" / "test-service"
+    create_mock_git_repo("blank_repo", test_service_repo_path)
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "redis": {"description": "Redis"},
+                "postgres": {"description": "Postgres"},
             },
-            "services": {
-                "redis": {"image": "redis:6.2.14-alpine"},
-                "postgres": {"image": "postgres:13"},
+            "modes": {
+                "default": ["redis"],
+                "full": ["redis", "postgres"],
             },
-        }
-        create_config_file(test_service_repo_path, config)
-        record_service_repo("test-service", str(test_service_repo_path))
+        },
+        "services": {
+            "redis": {"image": "redis:6.2.14-alpine"},
+            "postgres": {"image": "postgres:13"},
+        },
+    }
+    create_config_file(test_service_repo_path, config)
+    record_service_repo("test-service", str(test_service_repo_path))
 
-        args = Namespace(service_name="test-service")
-        mock_get_service_entries.return_value = ["test-service"]
-        mock_get_active_modes.side_effect = [
-            ["full"],  # starting modes
-            [],  # started modes
-        ]
-        mock_install_and_verify_dependencies.return_value = set()
-        mock_logs.return_value = ([], [])
+    args = Namespace(service_name="test-service")
+    mock_get_service_entries.return_value = ["test-service"]
+    mock_get_active_modes.side_effect = [
+        ["full"],  # starting modes
+        [],  # started modes
+    ]
+    mock_install_and_verify_dependencies.return_value = set()
+    mock_logs.return_value = ([], [])
 
-        logs(args)
+    logs(args)
 
-        mock_install_and_verify_dependencies.assert_called_once()
-        call_args = mock_install_and_verify_dependencies.call_args[0]
-        assert call_args[0].name == "test-service"
-        assert call_args[0].config.modes["full"] == ["redis", "postgres"]
+    mock_install_and_verify_dependencies.assert_called_once()
+    call_args = mock_install_and_verify_dependencies.call_args[0]
+    assert call_args[0].name == "test-service"
+    assert call_args[0].config.modes["full"] == ["redis", "postgres"]
 
 
 @mock.patch("devservices.commands.logs.SupervisorManager")
