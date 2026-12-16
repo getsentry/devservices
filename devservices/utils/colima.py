@@ -22,8 +22,8 @@ _ACCEPT_POLL_SECONDS = 0.2
 _DOCKER_RUN_FAILURE_CODES = (125, 126, 127)
 
 NO_COLIMA_MESSAGE = (
-    "Docker is not running, and devservices did not find colima, limactl, and "
-    f"docker on PATH or in {DEVENV_BIN_DIR}. Start Docker, or install them with "
+    "Docker is not running, and devservices found neither colima, limactl, and "
+    "docker on PATH nor devenv. Start Docker, or install colima with "
     "getsentry/setup (https://github.com/getsentry/setup) or getsentry/devenv "
     "(https://github.com/getsentry/devenv)."
 )
@@ -57,16 +57,49 @@ class HostProbe(enum.Enum):
     NOT_RUN = "not-run"
 
 
-def find_colima_tools() -> ColimaTools | None:
-    """Find colima, limactl, and docker on PATH, then in devenv's bin directory."""
+@dataclass(frozen=True)
+class DevenvColima:
+    """getsentry/devenv, which starts, checks, and recovers its own colima."""
+
+    devenv: str
+
+    def env(self) -> dict[str, str]:
+        """Return an environment whose PATH finds devenv's colima and docker first, as devenv looks them up on PATH."""
+        devenv_bin_dir = os.path.expanduser(DEVENV_BIN_DIR)
+        return {
+            **os.environ,
+            "PATH": os.pathsep.join([devenv_bin_dir, os.environ.get("PATH", "")]),
+        }
+
+
+def find_colima() -> ColimaTools | DevenvColima | None:
+    """Find the colima to start.
+
+    colima, limactl, and docker on PATH come first, unless that colima is
+    devenv's. Otherwise devenv starts its colima, so a VM that devenv created
+    starts with devenv's flags.
+    """
     devenv_bin_dir = os.path.expanduser(DEVENV_BIN_DIR)
-    found: dict[str, str] = {}
-    for name in ("colima", "limactl", "docker"):
-        path = shutil.which(name) or shutil.which(name, path=devenv_bin_dir)
-        if path is None:
-            return None
-        found[name] = path
-    return ColimaTools(**found)
+    colima = shutil.which("colima")
+    limactl = shutil.which("limactl")
+    docker = shutil.which("docker")
+    tools = None
+    if colima is not None and limactl is not None and docker is not None:
+        tools = ColimaTools(colima=colima, limactl=limactl, docker=docker)
+        if os.path.dirname(os.path.abspath(colima)) != devenv_bin_dir:
+            return tools
+    devenv = shutil.which("devenv") or shutil.which("devenv", path=devenv_bin_dir)
+    if devenv is not None:
+        return DevenvColima(devenv)
+    return tools
+
+
+def start_devenv_colima(devenv: DevenvColima) -> None:
+    """Run `devenv colima start`, which starts colima, checks its health, and restarts it once if it is unhealthy.
+
+    Raises subprocess.CalledProcessError when devenv fails.
+    """
+    subprocess.run([devenv.devenv, "colima", "start"], check=True, env=devenv.env())
 
 
 def start_colima(tools: ColimaTools, offline: bool = False) -> None:

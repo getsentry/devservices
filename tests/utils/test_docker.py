@@ -18,6 +18,7 @@ from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
 from devservices.utils.colima import NO_COLIMA_MESSAGE
 from devservices.utils.colima import ColimaTools
+from devservices.utils.colima import DevenvColima
 from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import ContainerNames
 from devservices.utils.docker import HealthCheckEntry
@@ -32,14 +33,49 @@ from devservices.utils.docker import stop_containers
 from devservices.utils.docker import wait_for_healthy
 
 TOOLS = ColimaTools(colima="/t/colima", limactl="/t/limactl", docker="/t/docker")
+DEVENV = DevenvColima("/d/devenv")
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.start_devenv_colima")
+@mock.patch("devservices.utils.docker.find_colima", return_value=DEVENV)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_starts_devenv_colima(
+    mock_run: mock.Mock,
+    _mock_find_colima: mock.Mock,
+    mock_start_devenv_colima: mock.Mock,
+    mock_start_colima: mock.Mock,
+) -> None:
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
+    check_docker_daemon_running()
+    mock_start_devenv_colima.assert_called_once_with(DEVENV)
+    mock_start_colima.assert_not_called()
+
+
+@mock.patch(
+    "devservices.utils.docker.start_devenv_colima",
+    side_effect=subprocess.CalledProcessError(1, "devenv colima start"),
+)
+@mock.patch("devservices.utils.docker.find_colima", return_value=DEVENV)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_devenv_colima_fails(
+    mock_run: mock.Mock,
+    _mock_find_colima: mock.Mock,
+    _mock_start_devenv_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
+    with pytest.raises(DockerDaemonNotRunningError):
+        check_docker_daemon_running()
+    assert "Failed to start colima" in capsys.readouterr().out
+
+
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_starts_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     mock_start_colima: mock.Mock,
 ) -> None:
     mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
@@ -51,11 +87,11 @@ def test_check_docker_daemon_running_starts_colima(
     "devservices.utils.docker.start_colima",
     side_effect=subprocess.CalledProcessError(1, "colima start"),
 )
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_error(
     mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     _mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -69,11 +105,11 @@ def test_check_docker_daemon_running_error(
 
 
 @mock.patch("devservices.utils.docker.start_colima", side_effect=ColimaUnhealthyError())
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_unhealthy_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     _mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -84,11 +120,11 @@ def test_check_docker_daemon_running_unhealthy_colima(
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=None)
+@mock.patch("devservices.utils.docker.find_colima", return_value=None)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_without_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -106,11 +142,11 @@ def _docker_context(context: str) -> mock.Mock:
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run", return_value=_docker_context("colima"))
 def test_check_colima_health_checks_colima_context(
     mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     mock_start_colima: mock.Mock,
 ) -> None:
     check_colima_health(offline=True)
@@ -121,11 +157,11 @@ def test_check_colima_health_checks_colima_context(
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run", return_value=_docker_context("desktop-linux"))
 def test_check_colima_health_ignores_other_contexts(
     _mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     mock_start_colima: mock.Mock,
 ) -> None:
     check_colima_health(offline=False)
@@ -147,25 +183,25 @@ def test_check_colima_health_without_docker_context(
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=None)
+@mock.patch("devservices.utils.docker.find_colima", return_value=None)
 @mock.patch("subprocess.run", return_value=_docker_context("colima"))
 def test_check_colima_health_without_colima_tools(
     _mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     check_colima_health(offline=False)
     mock_start_colima.assert_not_called()
-    assert "did not find colima" in capsys.readouterr().out
+    assert "found neither colima" in capsys.readouterr().out
 
 
 @mock.patch("devservices.utils.docker.start_colima", side_effect=ColimaUnhealthyError())
-@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("devservices.utils.docker.find_colima", return_value=TOOLS)
 @mock.patch("subprocess.run", return_value=_docker_context("colima"))
 def test_check_colima_health_unhealthy(
     _mock_run: mock.Mock,
-    _mock_find_colima_tools: mock.Mock,
+    _mock_find_colima: mock.Mock,
     _mock_start_colima: mock.Mock,
 ) -> None:
     with pytest.raises(DockerDaemonNotRunningError):
@@ -798,4 +834,32 @@ def test_check_all_containers_healthy_failure(
                 180,
             ),
         ]
+    )
+
+
+@mock.patch("devservices.utils.docker.start_devenv_colima")
+@mock.patch("devservices.utils.docker.find_colima", return_value=DEVENV)
+@mock.patch("subprocess.run", return_value=_docker_context("colima"))
+def test_check_colima_health_runs_devenv_colima_start(
+    _mock_run: mock.Mock,
+    _mock_find_colima: mock.Mock,
+    mock_start_devenv_colima: mock.Mock,
+) -> None:
+    check_colima_health(offline=False)
+    mock_start_devenv_colima.assert_called_once_with(DEVENV)
+
+
+@mock.patch("devservices.utils.docker.start_devenv_colima")
+@mock.patch("devservices.utils.docker.find_colima", return_value=DEVENV)
+@mock.patch("subprocess.run", return_value=_docker_context("colima"))
+def test_check_colima_health_skips_devenv_offline(
+    _mock_run: mock.Mock,
+    _mock_find_colima: mock.Mock,
+    mock_start_devenv_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    check_colima_health(offline=True)
+    mock_start_devenv_colima.assert_not_called()
+    assert "Skipping devenv's colima health check while offline" in (
+        capsys.readouterr().out
     )

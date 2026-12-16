@@ -16,8 +16,10 @@ from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
 from devservices.utils.colima import NO_COLIMA_MESSAGE
 from devservices.utils.colima import ColimaTools
-from devservices.utils.colima import find_colima_tools
+from devservices.utils.colima import DevenvColima
+from devservices.utils.colima import find_colima
 from devservices.utils.colima import start_colima
+from devservices.utils.colima import start_devenv_colima
 from devservices.utils.console import Console
 from devservices.utils.console import Status
 
@@ -40,11 +42,13 @@ def check_docker_daemon_running() -> None:
         return
     except subprocess.CalledProcessError:
         console.info("Docker daemon is not running. Checking if colima is available")
-    tools = find_colima_tools()
-    if tools is None:
+    except FileNotFoundError:
+        console.info("docker is not on PATH. Checking if colima is available")
+    colima = find_colima()
+    if colima is None:
         console.failure(NO_COLIMA_MESSAGE)
         raise DockerDaemonNotRunningError
-    _start_colima(tools, offline=False)
+    _start_colima(colima, offline=False)
 
 
 def check_colima_health(offline: bool) -> None:
@@ -63,20 +67,27 @@ def check_colima_health(offline: bool) -> None:
         return
     if context != "colima":
         return
-    tools = find_colima_tools()
-    if tools is None:
+    colima = find_colima()
+    if colima is None:
         Console().warning(
-            "The docker context is colima, but devservices did not find colima, "
-            "limactl, and docker to check its health."
+            "The docker context is colima, but devservices found neither colima, "
+            "limactl, and docker nor devenv to check its health."
         )
         return
-    _start_colima(tools, offline)
+    if isinstance(colima, DevenvColima) and offline:
+        # devenv's host check pulls its image and treats a failed pull as unhealthy.
+        Console().warning("Skipping devenv's colima health check while offline")
+        return
+    _start_colima(colima, offline)
 
 
-def _start_colima(tools: ColimaTools, offline: bool) -> None:
+def _start_colima(colima: ColimaTools | DevenvColima, offline: bool) -> None:
     console = Console()
     try:
-        start_colima(tools, offline)
+        if isinstance(colima, DevenvColima):
+            start_devenv_colima(colima)
+        else:
+            start_colima(colima, offline)
     except ColimaUnhealthyError as e:
         console.failure(str(e))
         raise DockerDaemonNotRunningError from e
