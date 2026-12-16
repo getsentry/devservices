@@ -38,7 +38,7 @@ If you omit `<service-name>`, `devservices` uses the `devservices/config.yml` fi
 - `devservices foreground <program-name>`: Stop a background program and run it in the foreground for interactive debugging.
 - `devservices reset <service-name>`: Remove the volumes of a Docker Compose service.
 - `devservices purge <service-name>`: Remove all devservices state, cached dependencies, containers, and volumes. If you pass a service name, `purge` asks for confirmation and removes only that service.
-- `devservices update`: Update devservices to the latest version.
+- `devservices update`: Check for a newer devservices and print the command that upgrades it.
 
 The global `-c <path>` flag (`--config`) loads a config file from another path. You cannot combine `-c` with a service name.
 

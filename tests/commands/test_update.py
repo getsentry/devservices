@@ -6,40 +6,29 @@ from unittest import mock
 import pytest
 
 from devservices.commands.update import update
-from devservices.exceptions import BinaryInstallError
 from devservices.exceptions import DevservicesUpdateError
 
 
 @mock.patch("devservices.commands.update.metadata.version", return_value="0.0.1")
 @mock.patch("devservices.commands.update.check_for_update", return_value="1.0.0")
-@mock.patch("devservices.commands.update.is_in_virtualenv", return_value=True)
-def test_update_in_virtualenv(
-    mock_metadata_version: mock.Mock,
+def test_update_prints_upgrade_commands(
     mock_check_for_update: mock.Mock,
-    mock_is_in_virtualenv: mock.Mock,
+    mock_metadata_version: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     update(Namespace())
     captured = capsys.readouterr()
-    assert "You are running in a virtual environment." in captured.out
-    assert (
-        "To update, set the devservices requirement in your pyproject.toml to: devservices>=1.0.0"
-        in captured.out
-    )
-    assert "Then, run: uv lock --upgrade-package devservices && uv sync" in captured.out
-    assert "pip" not in captured.out
+    assert "A new version of devservices is available: 1.0.0" in captured.out
+    assert "uv tool upgrade devservices" in captured.out
+    assert "set devservices>=1.0.0 in pyproject.toml" in captured.out
+    assert "uv lock --upgrade-package devservices && uv sync" in captured.out
 
 
 @mock.patch("devservices.commands.update.metadata.version", return_value="0.0.1")
 @mock.patch("devservices.commands.update.check_for_update", return_value=None)
-@mock.patch("devservices.commands.update.is_in_virtualenv", return_value=False)
-@mock.patch("devservices.commands.update.install_binary")
 def test_update_check_for_update_error(
-    mock_metadata_version: mock.Mock,
     mock_check_for_update: mock.Mock,
-    mock_is_in_virtualenv: mock.Mock,
-    mock_install_binary: mock.Mock,
-    capsys: pytest.CaptureFixture[str],
+    mock_metadata_version: mock.Mock,
 ) -> None:
     with pytest.raises(DevservicesUpdateError, match="Failed to check for updates."):
         update(Namespace())
@@ -47,50 +36,11 @@ def test_update_check_for_update_error(
 
 @mock.patch("devservices.commands.update.metadata.version", return_value="1.0.0")
 @mock.patch("devservices.commands.update.check_for_update", return_value="1.0.0")
-@mock.patch("devservices.commands.update.is_in_virtualenv", return_value=False)
-@mock.patch("devservices.commands.update.install_binary")
 def test_update_already_on_latest_version(
-    mock_metadata_version: mock.Mock,
     mock_check_for_update: mock.Mock,
-    mock_is_in_virtualenv: mock.Mock,
-    mock_install_binary: mock.Mock,
+    mock_metadata_version: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     update(Namespace())
     captured = capsys.readouterr()
     assert "You're already on the latest version." in captured.out
-
-
-@mock.patch("devservices.commands.update.metadata.version", return_value="0.0.1")
-@mock.patch("devservices.commands.update.check_for_update", return_value="1.0.0")
-@mock.patch("devservices.commands.update.is_in_virtualenv", return_value=False)
-@mock.patch("devservices.commands.update.install_binary")
-def test_update_success(
-    mock_metadata_version: mock.Mock,
-    mock_check_for_update: mock.Mock,
-    mock_is_in_virtualenv: mock.Mock,
-    mock_install_binary: mock.Mock,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    update(Namespace())
-    captured = capsys.readouterr()
-    assert "A new version of devservices is available: 1.0.0" in captured.out
-    assert "Devservices 1.0.0 updated successfully" in captured.out
-
-
-@mock.patch("devservices.commands.update.metadata.version", return_value="0.0.1")
-@mock.patch("devservices.commands.update.check_for_update", return_value="1.0.0")
-@mock.patch("devservices.commands.update.is_in_virtualenv", return_value=False)
-@mock.patch(
-    "devservices.commands.update.install_binary",
-    side_effect=BinaryInstallError("Installation error"),
-)
-def test_update_install_binary_error(
-    mock_metadata_version: mock.Mock,
-    mock_check_for_update: mock.Mock,
-    mock_is_in_virtualenv: mock.Mock,
-    mock_install_binary: mock.Mock,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    with pytest.raises(SystemExit):
-        update(Namespace())
