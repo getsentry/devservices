@@ -259,6 +259,34 @@ def test_fetch_dependency_reports_rejected_token_when_retry_fails(
     assert exc_info.value.__cause__.status == 404
 
 
+def test_fetch_dependency_retries_transient_error_after_rejected_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "expired-token")
+    dep = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    dest = str(tmp_path / "dest")
+    with (
+        mock.patch("devservices.utils.retry.time.sleep"),
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=[
+                _http_error(401, "Unauthorized"),
+                _http_error(503, "Service Unavailable"),
+                _http_error(401, "Unauthorized"),
+                _make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
+            ],
+        ) as mock_urlopen,
+    ):
+        _fetch_dependency(dep, dest)
+
+    assert mock_urlopen.call_count == 4
+    assert (Path(dest) / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
+
+
 def test_fetch_dependency_unauthorized_without_token_not_retried(
     tmp_path: Path,
 ) -> None:
