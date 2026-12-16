@@ -76,7 +76,7 @@ class State:
         cursor.execute(
             f"""
             CREATE TABLE IF NOT EXISTS {StateTables.SERVICE_REPOS.value} (
-                service_name TEXT PRIMARY KEY,
+                service_name TEXT PRIMARY KEY COLLATE NOCASE,
                 repo_path TEXT NOT NULL
             )
         """
@@ -193,7 +193,7 @@ class State:
         cursor.execute(
             f"""
             SELECT repo_path FROM {StateTables.SERVICE_REPOS.value}
-            WHERE service_name = ? COLLATE NOCASE
+            WHERE service_name = ?
         """,
             (service_name,),
         )

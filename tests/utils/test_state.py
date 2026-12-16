@@ -167,9 +167,9 @@ def test_service_repo_path(tmp_path: Path) -> None:
         state = State()
         assert state.get_service_repo_path("example-service") is None
         state.update_service_repo_path("example-service", "/code/old")
-        state.update_service_repo_path("example-service", "/code/new")
-        assert state.get_service_repo_path("Example-Service") == "/code/new"
-        assert state.get_service_repo_paths() == {"example-service": "/code/new"}
+        state.update_service_repo_path("Example-Service", "/code/new")
+        assert state.get_service_repo_path("example-service") == "/code/new"
+        assert state.get_service_repo_paths() == {"Example-Service": "/code/new"}
         state.update_service_entry(
             "example-service", "default", StateTables.STARTED_SERVICES
         )
