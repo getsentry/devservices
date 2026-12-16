@@ -23,6 +23,7 @@ from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DockerComposeError
+from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import ModeDoesNotExistError
 from devservices.exceptions import ServiceNotFoundError
 from devservices.exceptions import SupervisorConfigError
@@ -35,6 +36,7 @@ from devservices.utils.dependencies import InstalledRemoteDependency
 from devservices.utils.dependencies import construct_dependency_graph
 from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.docker import check_all_containers_healthy
+from devservices.utils.docker import check_colima_health
 from devservices.utils.docker_compose import DockerComposeCommand
 from devservices.utils.docker_compose import create_docker_compose_command
 from devservices.utils.docker_compose import get_container_names_for_project
@@ -42,6 +44,7 @@ from devservices.utils.docker_compose import get_docker_compose_commands_to_run
 from devservices.utils.docker_compose import run_cmd
 from devservices.utils.services import Service
 from devservices.utils.services import find_matching_service
+from devservices.utils.services import record_service
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
@@ -76,7 +79,18 @@ def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         action="store_true",
         default=False,
     )
-    parser.set_defaults(func=up)
+    parser.set_defaults(func=up_command)
+
+
+def up_command(args: Namespace) -> None:
+    """Run `devservices up`: check colima's health once, then bring up the service."""
+    try:
+        check_colima_health(offline=getattr(args, "offline", False))
+    except DockerDaemonNotRunningError as e:
+        capture_exception(e, level="info")
+        Console().failure(str(e))
+        exit(1)
+    up(args)
 
 
 def up(args: Namespace, existing_status: Status | None = None) -> None:
@@ -177,6 +191,7 @@ def up(args: Namespace, existing_status: Status | None = None) -> None:
             service, mode, status, offline
         )
         _create_devservices_network()
+        record_service(service)
         state.update_service_entry(service.name, mode, StateTables.STARTING_SERVICES)
         mode_dependencies = modes[mode]
         for service_with_local_runtime in services_with_local_runtime:

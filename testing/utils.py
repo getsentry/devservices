@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import sqlite3
 import subprocess
 import zipfile
 from collections.abc import Callable
@@ -12,7 +13,9 @@ from unittest import mock
 
 import yaml
 
+from devservices.configs.service_config import default_config_path
 from devservices.constants import DEVSERVICES_DIR_NAME
+from devservices.utils.state import State
 
 TESTING_DIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -80,3 +83,60 @@ def url_dispatch(
         raise AssertionError(f"No mock zip configured for URL: {url}")
 
     return _side_effect
+
+
+def record_service_repo(service_name: str, repo_path: str | Path) -> None:
+    """Record repo_path in state as the repository that a service was started from."""
+    State().update_service_repo(
+        service_name, str(repo_path), default_config_path(str(repo_path))
+    )
+
+
+def write_pre_repo_state_db(
+    state_db_file: str | Path,
+    started: Mapping[str, str] | None = None,
+    runtimes: Mapping[str, str] | None = None,
+) -> None:
+    """Write a state database as devservices 1.x wrote it, before state recorded repositories.
+
+    started maps a service name to its mode, and runtimes maps it to its runtime.
+    The schema is copied from devservices/utils/state.py before schema version 1.
+    """
+    conn = sqlite3.connect(state_db_file)
+    for table in ("started_services", "starting_services"):
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {table} (
+                service_name TEXT PRIMARY KEY,
+                mode TEXT,
+                timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """
+        )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS service_runtime (
+            service_name TEXT PRIMARY KEY,
+            runtime TEXT
+            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """
+    )
+    conn.executemany(
+        "INSERT INTO started_services (service_name, mode) VALUES (?, ?)",
+        (started or {}).items(),
+    )
+    conn.executemany(
+        "INSERT INTO service_runtime (service_name, runtime) VALUES (?, ?)",
+        (runtimes or {}).items(),
+    )
+    conn.commit()
+    conn.close()
+
+
+def write_devenv_config(home: Path, coderoot: str | None) -> None:
+    """Write devenv's config under home, with coderoot when it is not None."""
+    config_dir = home / ".config" / "sentry-devenv"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["[devenv]"] + ([f"coderoot = {coderoot}"] if coderoot is not None else [])
+    (config_dir / "config.ini").write_text("\n".join(lines) + "\n")

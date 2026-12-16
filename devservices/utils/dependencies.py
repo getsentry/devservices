@@ -33,11 +33,13 @@ from devservices.exceptions import DependencyNotInstalledError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
 from devservices.utils import github
+from devservices.utils.console import Console
 from devservices.utils.file_lock import lock
 from devservices.utils.retry import retry
 from devservices.utils.services import Service
-from devservices.utils.services import find_matching_service
+from devservices.utils.services import find_service_by_name
 from devservices.utils.services import get_active_service_names
+from devservices.utils.services import unresolved_service_message
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
@@ -221,7 +223,14 @@ def get_non_shared_remote_dependencies(
     other_running_remote_dependencies: set[InstalledRemoteDependency] = set()
     base_running_service_names: set[str] = set()
     for started_service_name in active_services:
-        started_service = find_matching_service(started_service_name)
+        started_service = find_service_by_name(started_service_name)
+        if started_service is None:
+            # Its dependencies are unknown, so keep every remote dependency.
+            Console().warning(
+                f"{unresolved_service_message(started_service_name)} "
+                "Leaving remote dependencies running in case it uses them."
+            )
+            return set()
         started_service_runtime = state.get_service_runtime(started_service_name)
         if exclude_local or started_service_runtime != ServiceRuntime.LOCAL:
             # TODO: In theory, we should only be able to run the base-service when a dependent service is running if

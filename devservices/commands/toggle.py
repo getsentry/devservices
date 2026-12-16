@@ -21,7 +21,10 @@ from devservices.utils.dependencies import get_non_shared_remote_dependencies
 from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.services import Service
 from devservices.utils.services import find_matching_service
+from devservices.utils.services import find_service_by_name
 from devservices.utils.services import get_active_service_names
+from devservices.utils.services import record_service
+from devservices.utils.services import unresolved_service_message
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
@@ -72,6 +75,7 @@ def toggle(args: Namespace) -> None:
 
     desired_runtime = args.runtime
     state = State()
+    record_service(service)
     current_runtime = state.get_service_runtime(service.name)
     if desired_runtime is None:
         desired_runtime = get_opposite_runtime(current_runtime).value
@@ -111,7 +115,10 @@ def handle_transition_to_local_runtime(service_to_transition: Service) -> None:
         return
 
     for active_service_name in active_services:
-        active_service = find_matching_service(active_service_name)
+        active_service = find_service_by_name(active_service_name)
+        if active_service is None:
+            console.warning(unresolved_service_message(active_service_name))
+            continue
         starting_active_modes = set(
             state.get_active_modes_for_service(
                 active_service_name, StateTables.STARTING_SERVICES
@@ -174,10 +181,14 @@ def find_dependent_services(
     service: Service, active_services: set[str]
 ) -> dict[str, list[str]]:
     """Find all dependent services for a given service and the modes for which they depend on the given service."""
+    console = Console()
     state = State()
     dependent_services: dict[str, list[str]] = dict()
     for active_service_name in active_services:
-        active_service = find_matching_service(active_service_name)
+        active_service = find_service_by_name(active_service_name)
+        if active_service is None:
+            console.warning(unresolved_service_message(active_service_name))
+            continue
         starting_active_modes = set(
             state.get_active_modes_for_service(
                 active_service_name, StateTables.STARTING_SERVICES

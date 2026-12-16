@@ -8,15 +8,15 @@ from sentry_sdk import capture_exception
 
 from devservices.exceptions import ConfigError
 from devservices.utils.console import Console
-from devservices.utils.devenv import get_coderoot
-from devservices.utils.services import get_local_services
+from devservices.utils.services import get_known_services
+from devservices.utils.services import unresolved_service_message
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 
 
 def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     parser = subparsers.add_parser(
-        "list-services", help="List the services installed locally", aliases=["ls"]
+        "list-services", help="List the services that devservices knows", aliases=["ls"]
     )
     parser.add_argument(
         "-a",
@@ -28,11 +28,10 @@ def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def list_services(args: Namespace) -> None:
-    """List the services installed locally."""
+    """List the services that devservices has started or toggled, and the current directory's."""
     console = Console()
-    coderoot = get_coderoot()
     try:
-        services = get_local_services(coderoot)
+        services = get_known_services()
     except ConfigError as e:
         capture_exception(e)
         console.failure(str(e))
@@ -41,9 +40,15 @@ def list_services(args: Namespace) -> None:
     starting_services = set(state.get_service_entries(StateTables.STARTING_SERVICES))
     started_services = set(state.get_service_entries(StateTables.STARTED_SERVICES))
     running_services = starting_services.union(started_services)
+    unresolved_services = sorted(
+        running_services.difference(service.name for service in services)
+    )
 
-    if not services:
-        console.warning("No services found")
+    if not services and not unresolved_services:
+        console.warning(
+            "No services found. devservices lists the services it has started or "
+            "toggled, and the service in the current directory."
+        )
         return
 
     services_to_show = (
@@ -51,7 +56,7 @@ def list_services(args: Namespace) -> None:
     )
 
     if args.all:
-        console.info("Services installed locally:")
+        console.info("Known services:")
     else:
         console.info("Running services:")
 
@@ -72,6 +77,12 @@ def list_services(args: Namespace) -> None:
         console.info(f"  modes: {active_modes}")
         console.info(f"  status: {status}")
         console.info(f"  location: {service.repo_path}")
+
+    for service_name in unresolved_services:
+        console.info(f"- {service_name}")
+        console.info("  status: running")
+        console.info("  location: unknown")
+        console.warning(f"  {unresolved_service_message(service_name)}")
 
     if not args.all:
         stopped_count = len(services) - len(services_to_show)

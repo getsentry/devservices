@@ -24,9 +24,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: false
+          version: 2026.12.5
+          install_args: uv
+          cache: false
 
       - name: "Prepare Artifacts"
         run: uv build
@@ -66,10 +68,11 @@ jobs:
         with:
           persist-credentials: false
 
-      # Push builds publish binaries, so only PR builds use the uv cache.
-      - uses: astral-sh/setup-uv@e06108dd0aef18192324c70427afc47652e63a82 # v7.5.0
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          enable-cache: ${{ github.event_name == 'pull_request' }} # zizmor: ignore[cache-poisoning]
+          version: 2026.12.5
+          install_args: uv
+          cache: false
 
       # PyOxidizer pins its Rust toolchain and Cargo.lock per release, and its
       # Cargo clones the full crates.io git index on every cold build. Only PR

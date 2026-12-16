@@ -10,7 +10,6 @@ version = "1.2.4"
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml",
-    "sentry-devenv",
     "sentry-sdk>=2.68.0,<4",
     "packaging",
     "supervisor>=4.3.0",
@@ -36,7 +35,8 @@ dev = [
 devservices = "devservices.main:main"
 
 [tool.setuptools.packages]
-find = {}
+# devenv/ is the devenv compatibility directory, not part of the package.
+find = {exclude = ["devenv"]}
 
 [tool.pytest.ini_options]
 markers = [

@@ -47,10 +47,6 @@ def test_get_status_json_results(
             "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         config = {
@@ -520,10 +516,6 @@ def test_handle_started_service(
             "devservices.commands.down.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
         ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            str(tmp_path / "code"),
-        ),
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         test_service_repo_path = tmp_path / "test-service"
@@ -610,10 +602,6 @@ def test_handle_started_service_invalid_config(
         mock.patch(
             "devservices.commands.status.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
         ),
     ):
         os.makedirs(str(tmp_path / "code" / "test-service"))
@@ -754,10 +742,6 @@ def test_status_dependency_error(
 ) -> None:
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path),
-        ),
     ):
         state = State()
         state.update_service_entry(
@@ -805,10 +789,6 @@ def test_status_docker_compose_error(
 ) -> None:
     with (
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path),
-        ),
     ):
         state = State()
         state.update_service_entry(
@@ -1070,10 +1050,6 @@ def test_status_with_supervisor_programs(
         mock.patch(
             "devservices.commands.status.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
             str(tmp_path / "dependency-dir"),
-        ),
-        mock.patch(
-            "devservices.utils.services.get_coderoot",
-            return_value=str(tmp_path / "code"),
         ),
     ):
         state = State()

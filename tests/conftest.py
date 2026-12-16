@@ -12,6 +12,15 @@ def clear_singleton_instance() -> None:
 
 
 @pytest.fixture(autouse=True)
+def isolated_state_db(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep tests that do not set STATE_DB_FILE out of the developer's state database."""
+    state_db_file = tmp_path_factory.mktemp("state") / "state"
+    monkeypatch.setattr("devservices.utils.state.STATE_DB_FILE", str(state_db_file))
+
+
+@pytest.fixture(autouse=True)
 def deterministic_github_auth(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -29,6 +38,8 @@ def deterministic_github_auth(
         return
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.setattr("devservices.utils.github.shutil.which", lambda _: None)
+    monkeypatch.setattr(
+        "devservices.utils.github.shutil.which", lambda *_args, **_kwargs: None
+    )
     # Treat the warning as already emitted so unauthenticated fetches stay quiet.
     monkeypatch.setattr("devservices.utils.github._auth_warned", True)

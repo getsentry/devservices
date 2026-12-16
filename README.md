@@ -4,8 +4,8 @@
 
 ## Requirements
 
-- Docker must be running. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
-- Commands that take a service name, and `devservices list-services`, look for repositories in the devenv `coderoot` set in `~/.config/sentry-devenv/config.ini`.
+- Docker must be running. If it is not, `devservices` starts colima with the `colima`, `limactl`, and `docker` on `PATH`, such as the ones getsentry/setup installs. Tools that are not on `PATH` come from devenv's `~/.local/share/sentry-devenv/bin`. When the Docker context is `colima`, `devservices up` also checks that colima responds and that its containers reach the host, and restarts colima once if they do not. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
+- Run `devservices` in the repository of the service. `devservices up` and `devservices toggle` record that repository, so later commands can name the service from anywhere. A service that devservices has not recorded is found only from its own repository.
 
 ## Install
 
@@ -26,7 +26,7 @@ If you omit `<service-name>`, `devservices` uses the `devservices/config.yml` fi
 - `devservices down <service-name>`: Bring down a service and its dependencies.
 - `devservices status <service-name>`: Show the status and ports of a running service and its dependencies.
 - `devservices logs <service-name>`: Show logs for a running service.
-- `devservices list-services` (alias `ls`): List running services. Use `--all` to include stopped services in your coderoot.
+- `devservices list-services` (alias `ls`): List running services. Use `--all` to include stopped services that devservices has recorded.
 - `devservices list-dependencies <service-name>`: List a service's dependencies.
 - `devservices toggle <service-name> [local|containerized]`: Switch a service's runtime between containerized and local.
 - `devservices serve`: Run the `devserver` program from the current directory's `x-programs` block. Arguments after `serve` go to the devserver.
