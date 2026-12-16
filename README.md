@@ -32,7 +32,7 @@ If you omit `<service-name>`, `devservices` uses the `devservices/config.yml` fi
 - `devservices status <service-name>`: Show the status, containers, and ports of a running service and its dependencies. Use `--json` for [JSON output](#json-output).
 - `devservices logs <service-name>`: Show logs for a running service.
 - `devservices list-services` (alias `ls`): List running services. Use `--all` to include stopped services that devservices has recorded. Use `--json` for [JSON output](#json-output).
-- `devservices list-dependencies <service-name>`: List a service's dependencies. Under each remote dependency, list the dependencies of the mode that the service uses, down to the last level. Remote configs that are not cached are downloaded first. Use `--json` for [JSON output](#json-output).
+- `devservices list-dependencies <service-name>`: List a service's dependencies. Under each remote dependency, list the dependencies of the mode that the service uses, down to the last level. Remote configs that are not cached are downloaded first. Use `--offline` to use only cached remote configs; a remote dependency whose config is not cached is marked `(dependencies unknown: config not cached)`. Use `--json` for [JSON output](#json-output).
 - `devservices toggle <service-name> [local|containerized]`: Switch a service's runtime between containerized and local.
 - `devservices serve`: Run the `devserver` program from the current directory's `x-programs` block. Arguments after `serve` go to the devserver.
 - `devservices foreground <program-name>`: Stop a background program and run it in the foreground for interactive debugging.
@@ -116,7 +116,7 @@ The document is the status tree of the service. Each node has a `type`:
 
 ### `devservices list-dependencies --json`
 
-`dependencies` lists every dependency in the service's config, in config order. `type` is `service` for a remote dependency, `compose` for a Docker Compose service, or `supervisor` for a program in `x-programs`. Each dependency has its own `dependencies` list: for a remote dependency, the dependencies of the mode that `remote.mode` names, in the order of its config; for other types, an empty list.
+`dependencies` lists every dependency in the service's config, in config order. `type` is `service` for a remote dependency, `compose` for a Docker Compose service, or `supervisor` for a program in `x-programs`. Each dependency has its own `dependencies` list: for a remote dependency, the dependencies of the mode that `remote.mode` names, in the order of its config; for other types, an empty list. With `--offline`, `dependencies` is `null` for a remote dependency whose config is not cached.
 
 ```json
 {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from argparse import Namespace
 from pathlib import Path
 from unittest import mock
@@ -461,3 +462,72 @@ def test_list_dependencies_fetches_uncached_remote_configs(
     assert capsys.readouterr().out == (
         "Dependencies of parent:\n- child: Child\n  - child-db: Child DB\n"
     )
+
+
+def _no_network(request: object, timeout: float) -> object:
+    raise AssertionError("--offline must not download remote configs")
+
+
+@mock.patch("devservices.commands.list_dependencies.find_matching_service")
+def test_list_dependencies_offline_marks_uncached_remote_configs(
+    mock_find_matching_service: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    mock_find_matching_service.return_value = _parent_service(tmp_path)
+    grandchild_dir = (
+        Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR)
+        / DEPENDENCY_CONFIG_VERSION
+        / "grandchild"
+    )
+    shutil.rmtree(grandchild_dir)
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_no_network,
+    ):
+        list_dependencies(Namespace(service_name="parent", offline=True))
+
+    assert capsys.readouterr().out == (
+        "Dependencies of parent:\n"
+        "- redis: Redis\n"
+        "- child: Child\n"
+        "  - child-db: Child DB\n"
+        "  - grandchild: Grandchild (dependencies unknown: config not cached)\n"
+    )
+
+
+@mock.patch("devservices.commands.list_dependencies.find_matching_service")
+def test_list_dependencies_json_offline_uncached_top_level(
+    mock_find_matching_service: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    mock_find_matching_service.return_value = _parent_service(tmp_path)
+    shutil.rmtree(Path(constants.DEVSERVICES_DEPENDENCIES_CACHE_DIR))
+
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=_no_network,
+    ):
+        list_dependencies(Namespace(service_name="parent", json=True, offline=True))
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "service": "parent",
+        "dependencies": [
+            {
+                "name": "redis",
+                "type": "compose",
+                "description": "Redis",
+                "dependencies": [],
+            },
+            {
+                "name": "child",
+                "type": "service",
+                "description": "Child",
+                "dependencies": None,
+            },
+        ],
+    }
+    assert captured.err == ""

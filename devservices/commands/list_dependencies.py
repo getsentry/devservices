@@ -20,6 +20,7 @@ from devservices.utils.dependencies import get_remote_dependency_config
 from devservices.utils.dependencies import install_dependencies
 from devservices.utils.dependencies import raise_if_dependency_cycle
 from devservices.utils.dependencies import verify_local_dependencies
+from devservices.utils.dependencies import verify_local_dependency
 from devservices.utils.json_output import add_json_argument
 from devservices.utils.json_output import json_command
 from devservices.utils.json_output import json_requested
@@ -31,7 +32,7 @@ class DependencyListing(TypedDict):
     name: str
     type: DependencyType
     description: str
-    dependencies: list[DependencyListing]
+    dependencies: list[DependencyListing] | None
 
 
 class DependencyList(TypedDict):
@@ -48,6 +49,12 @@ def add_parser(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         help="Name of the service to list the dependencies of",
         nargs="?",
         default=None,
+    )
+    parser.add_argument(
+        "--offline",
+        help="Use cached remote dependency configs without accessing the network",
+        action="store_true",
+        default=False,
     )
     add_json_argument(parser)
     parser.set_defaults(func=list_dependencies)
@@ -77,12 +84,16 @@ def list_dependencies(args: Namespace, stdout: TextIO) -> None:
         console.failure(str(e))
         exit(1)
 
+    offline = getattr(args, "offline", False)
     try:
         remote_dependencies = list(service.config.dependencies.values())
-        if not verify_local_dependencies(remote_dependencies):
+        if not offline and not verify_local_dependencies(remote_dependencies):
             install_dependencies(remote_dependencies)
         dependencies = _list_dependency_tree(
-            service.config, list(service.config.dependencies), ancestors=()
+            service.config,
+            list(service.config.dependencies),
+            ancestors=(),
+            offline=offline,
         )
     except DependencyError as de:
         capture_exception(de)
@@ -113,11 +124,13 @@ def _list_dependency_tree(
     service_config: ServiceConfig,
     dependency_names: list[str],
     ancestors: tuple[str, ...],
+    offline: bool,
 ) -> list[DependencyListing]:
     """List the named dependencies of service_config in config order.
 
     Each remote dependency lists the dependencies of its mode. Its config must
-    already be cached.
+    already be cached, except with offline, where an uncached remote
+    dependency lists None.
     """
     raise_if_dependency_cycle(ancestors, service_config.service_name)
     ancestors = (*ancestors, service_config.service_name)
@@ -125,8 +138,14 @@ def _list_dependency_tree(
     for dependency_name, dependency in service_config.dependencies.items():
         if dependency_name not in dependency_names:
             continue
-        nested_listings: list[DependencyListing] = []
-        if dependency.remote is not None:
+        nested_listings: list[DependencyListing] | None = []
+        if (
+            dependency.remote is not None
+            and offline
+            and not verify_local_dependency(dependency.remote)
+        ):
+            nested_listings = None
+        elif dependency.remote is not None:
             remote_config = get_remote_dependency_config(dependency.remote)
             if dependency.remote.mode not in remote_config.modes:
                 raise ModeDoesNotExistError(
@@ -135,7 +154,10 @@ def _list_dependency_tree(
                     available_modes=list(remote_config.modes),
                 )
             nested_listings = _list_dependency_tree(
-                remote_config, remote_config.modes[dependency.remote.mode], ancestors
+                remote_config,
+                remote_config.modes[dependency.remote.mode],
+                ancestors,
+                offline,
             )
         listings.append(
             DependencyListing(
@@ -152,7 +174,9 @@ def _print_dependency_tree(
     console: Console, dependencies: list[DependencyListing], indentation: str
 ) -> None:
     for dependency in dependencies:
-        console.info(
-            f"{indentation}- {dependency['name']}: {dependency['description']}"
-        )
+        line = f"{indentation}- {dependency['name']}: {dependency['description']}"
+        if dependency["dependencies"] is None:
+            console.info(f"{line} (dependencies unknown: config not cached)")
+            continue
+        console.info(line)
         _print_dependency_tree(console, dependency["dependencies"], indentation + "  ")
