@@ -1,3 +1,76 @@
+## 1.6.0
+
+### New Features ✨
+
+- (cli) Add --config option for custom config file path by @hubertdeng123 in [#307](https://github.com/getsentry/devservices/pull/307)
+- (o11y) Make SDK v2 and v3 compatible by @sentrivana in [#337](https://github.com/getsentry/devservices/pull/337)
+- (up) Add `--offline` flag by @szokeasaurusrex in [#325](https://github.com/getsentry/devservices/pull/325)
+- Work without devenv: start the colima on PATH and find services through state by @joshuarli with @sentry-junior in [#352](https://github.com/getsentry/devservices/pull/352)
+- Pytest 9, xdist, python 3.13.1 by @joshuarli in [#309](https://github.com/getsentry/devservices/pull/309)
+- Timestamps and health logs by @joshuarli in [#308](https://github.com/getsentry/devservices/pull/308)
+- Uv by @joshuarli in [#305](https://github.com/getsentry/devservices/pull/305)
+
+### Bug Fixes 🐛
+
+#### Docker Compose
+
+- Accept any Compose at or above v2.29.7 by @joshuarli with @sentry-junior in [#333](https://github.com/getsentry/devservices/pull/333)
+- Download v5.6.0 from GitHub with a stall timeout by @joshuarli with @sentry-junior in [#332](https://github.com/getsentry/devservices/pull/332)
+
+#### Other
+
+- (dependencies) Retry transient GitHub errors when downloading dependencies by @joshuarli with @sentry-junior in [#330](https://github.com/getsentry/devservices/pull/330)
+- (state) Gracefully handle stale service entries in state database by @vaind, @claude and @hubertdeng123 in [#302](https://github.com/getsentry/devservices/pull/302)
+- Start devenv's colima with devenv colima start by @joshuarli with @sentry-junior in [#355](https://github.com/getsentry/devservices/pull/355)
+- Correct the update hint and require a service name for reset by @joshuarli with @sentry-junior in [#335](https://github.com/getsentry/devservices/pull/335)
+- Make `get_installed_remote_dependencies` mode-aware by @szokeasaurusrex in [#326](https://github.com/getsentry/devservices/pull/326)
+- Handle SSH-style GitHub URLs in dependency fetching by @lcian and @claude in [#322](https://github.com/getsentry/devservices/pull/322)
+- Authed zip downloads by @joshuarli in [#321](https://github.com/getsentry/devservices/pull/321)
+- Ignore_cleanup_errors to mitigate strange flakes in sentry CI by @joshuarli in [#312](https://github.com/getsentry/devservices/pull/312)
+
+### Documentation 📚
+
+- Refresh README and add AGENTS.md by @sentry-junior in [#334](https://github.com/getsentry/devservices/pull/334)
+
+### Internal Changes 🔧
+
+#### Deps
+
+- Bump urllib3 from 2.7.0 to 2.8.0 by @dependabot in [#344](https://github.com/getsentry/devservices/pull/344)
+- Bump virtualenv from 20.36.1 to 21.14.13 by @dependabot in [#347](https://github.com/getsentry/devservices/pull/347)
+- Bump certifi to 2026.10.19 by @geoffg-sentry with @sentry-junior in [#336](https://github.com/getsentry/devservices/pull/336)
+- Bump pygments from 2.19.2 to 2.20.0 by @dependabot in [#318](https://github.com/getsentry/devservices/pull/318)
+- Bump urllib3 from 2.6.3 to 2.7.0 by @dependabot in [#317](https://github.com/getsentry/devservices/pull/317)
+
+#### Deps Dev
+
+- Bump setuptools from 83.0.0 to 84.1.0 by @dependabot in [#346](https://github.com/getsentry/devservices/pull/346)
+- Bump setuptools from 70.0.0 to 78.1.1 by @dependabot in [#294](https://github.com/getsentry/devservices/pull/294)
+
+#### Release
+
+- Bump craft to 3.9.0 and update config by @BYK with @sentry-junior in [#338](https://github.com/getsentry/devservices/pull/338)
+- Bump craft to 2.34.1 by @joshuarli with @sentry-junior in [#331](https://github.com/getsentry/devservices/pull/331)
+- Fix changelog-preview permissions by @BYK in [#300](https://github.com/getsentry/devservices/pull/300)
+- Switch from action-prepare-release to Craft by @BYK in [#299](https://github.com/getsentry/devservices/pull/299)
+
+#### Other
+
+- (build) Cache PyOxidizer toolchain and crates for PR builds by @joshuarli with @sentry-junior in [#349](https://github.com/getsentry/devservices/pull/349)
+- (dev) Replace pre-commit with prek by @joshuarli in [#343](https://github.com/getsentry/devservices/pull/343)
+- (docker-compose) Resolve compose services concurrently by @chromy in [#329](https://github.com/getsentry/devservices/pull/329)
+- (sentry) Disable auto-enabling SDK integrations by @chromy in [#328](https://github.com/getsentry/devservices/pull/328)
+- (up) Fetch shared dependencies once and start each service after its own pull by @mchen-ar in [#340](https://github.com/getsentry/devservices/pull/340)
+- Standardize GitHub Actions credentials and add zizmor by @joshuarli with @sentry-junior in [#350](https://github.com/getsentry/devservices/pull/350)
+- Move the development environment to mise by @joshuarli with @sentry-junior in [#351](https://github.com/getsentry/devservices/pull/351)
+- Install dependencies from Socket Firewall by @oioki and @claude in [#342](https://github.com/getsentry/devservices/pull/342)
+- Bump Python to 3.13.18 by @oioki in [#339](https://github.com/getsentry/devservices/pull/339)
+- Upgrade past needing pkg_resources by @dependabot in [#324](https://github.com/getsentry/devservices/pull/324)
+- Remove secrets: inherit from changelog-preview workflow by @oioki and @claude in [#323](https://github.com/getsentry/devservices/pull/323)
+- Replace git clone with zip downloads, reuse retry machinery by @joshuarli in [#314](https://github.com/getsentry/devservices/pull/314)
+- Make health timeout configurable and default to 180 by @joshuarli in [#311](https://github.com/getsentry/devservices/pull/311)
+- Pin GitHub Actions to full-length commit SHAs by @joshuarli in [#306](https://github.com/getsentry/devservices/pull/306)
+
 ## 1.2.4
 
 ### Bug Fixes 🐛
