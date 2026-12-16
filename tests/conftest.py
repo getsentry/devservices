@@ -1,9 +1,77 @@
 from __future__ import annotations
 
+import os
+import sys
+from collections.abc import Iterator
+
 import pytest
 
+from devservices import constants
 from devservices.utils.github import _get_token
 from devservices.utils.state import State
+
+# The real directories that devservices writes to. Each test gets its own copy of
+# them, and the audit hook below blocks writes under the real ones.
+USER_DIRS = {
+    "cache": constants.DEVSERVICES_CACHE_DIR.rstrip(os.sep),
+    "local": constants.DEVSERVICES_LOCAL_DIR.rstrip(os.sep),
+    "docker-cli-plugins": constants.DOCKER_USER_PLUGIN_DIR.rstrip(os.sep),
+}
+USER_PATH_CONSTANTS = (
+    "DEVSERVICES_CACHE_DIR",
+    "DEVSERVICES_DEPENDENCIES_CACHE_DIR",
+    "DEVSERVICES_LATEST_VERSION_CACHE_FILE",
+    "DEVSERVICES_LOCAL_DIR",
+    "DEVSERVICES_SUPERVISOR_CONFIG_DIR",
+    "DOCKER_USER_PLUGIN_DIR",
+    "STATE_DB_FILE",
+)
+WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+# Audit events that change the file system, and the indexes of their path arguments.
+WRITE_EVENTS = {
+    "os.mkdir": (0,),
+    "os.remove": (0,),
+    "os.rename": (0, 1),
+    "os.replace": (0, 1),
+    "os.rmdir": (0,),
+    "os.symlink": (1,),
+    "os.truncate": (0,),
+    "shutil.copyfile": (1,),
+    "shutil.rmtree": (0,),
+    "sqlite3.connect": (0,),
+}
+real_dir_writes: list[str] = []
+
+
+def _split_user_path(path: str) -> tuple[str, str] | None:
+    """Return the USER_DIRS label of an absolute path and the rest of the path under it."""
+    for label, root in USER_DIRS.items():
+        if path == root or path.startswith(root + os.sep):
+            return label, path[len(root) :]
+    return None
+
+
+def _block_user_dir_writes(event: str, args: tuple[object, ...]) -> None:
+    if event == "open":
+        path, mode, flags = args
+        writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
+            isinstance(flags, int) and flags & WRITE_FLAGS
+        )
+        paths = [path] if writes else []
+    elif event in WRITE_EVENTS:
+        paths = [args[i] for i in WRITE_EVENTS[event]]
+    else:
+        return
+    for path in paths:
+        if not isinstance(path, (str, bytes, os.PathLike)):
+            continue
+        absolute = os.path.abspath(os.fsdecode(path))
+        if _split_user_path(absolute) is not None:
+            real_dir_writes.append(f"{event} {absolute}")
+            raise PermissionError(f"test wrote under a real user directory: {absolute}")
+
+
+sys.addaudithook(_block_user_dir_writes)
 
 
 @pytest.fixture(autouse=True)
@@ -12,12 +80,31 @@ def clear_singleton_instance() -> None:
 
 
 @pytest.fixture(autouse=True)
-def isolated_state_db(
+def isolated_user_dirs(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep tests that do not set STATE_DB_FILE out of the developer's state database."""
-    state_db_file = tmp_path_factory.mktemp("state") / "state"
-    monkeypatch.setattr("devservices.utils.state.STATE_DB_FILE", str(state_db_file))
+) -> Iterator[None]:
+    """Point every module's copy of the user directory constants at a per-test directory.
+
+    Fails the test if anything still wrote under the real directories.
+    """
+    home = tmp_path_factory.mktemp("home")
+    replacements = {}
+    for name in USER_PATH_CONSTANTS:
+        real = getattr(constants, name)
+        split = _split_user_path(real)
+        assert split is not None, f"{name} is not under USER_DIRS"
+        label, rest = split
+        replacements[name] = (real, str(home / label) + rest)
+    for module_name, module in list(sys.modules.items()):
+        if module_name != "devservices" and not module_name.startswith("devservices."):
+            continue
+        for name, (real, replacement) in replacements.items():
+            if getattr(module, name, None) == real:
+                monkeypatch.setattr(module, name, replacement)
+    real_dir_writes.clear()
+    yield
+    if real_dir_writes:
+        pytest.fail("Wrote under real user directories:\n" + "\n".join(real_dir_writes))
 
 
 @pytest.fixture(autouse=True)
