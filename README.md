@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Docker must be running. If it is not, `devservices` starts colima: the colima that the current directory's `mise.toml` pins, or else devenv's colima. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
+- Docker must be running. If it is not, `devservices` starts colima: the colima that mise installs, such as the one getsentry/setup installs, or else devenv's colima. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
 - Commands that take a service name, and `devservices list-services`, look for repositories in the `coderoot` set in `~/.config/sentry-devenv/config.ini`, or in `~/code` if devenv did not set one.
 
 ## Install

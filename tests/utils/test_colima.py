@@ -1,122 +1,124 @@
 from __future__ import annotations
 
 import json
-import socket
 import subprocess
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from devservices.utils.colima import ColimaSource
+from devservices.utils.colima import DevenvColima
+from devservices.utils.colima import MiseColima
 from devservices.utils.colima import find_colima_source
 from devservices.utils.colima import start_colima
 
-MISE_LS = ["mise", "ls", "--current", "--json", "colima"]
-MISE_ENV = ["mise", "env", "--json"]
-PINNED_COLIMA = [{"version": "0.10.3", "installed": False}]
+MISE = "/opt/mise/bin/mise"
+LIST_VMS = [MISE, "exec", "--", "colima", "list", "--json"]
+CHECK_CONTEXT = [MISE, "exec", "--", "docker", "--context=colima", "version"]
+USE_CONTEXT = [MISE, "exec", "--", "docker", "context", "use", "colima"]
+STOP = [MISE, "exec", "--", "colima", "stop", "--force"]
+START_EXISTING = [MISE, "exec", "--", "colima", "start", "--verbose"]
 
 
 class FakeRun:
-    """Records each subprocess.run argv and answers mise queries with canned JSON."""
+    """Records each subprocess.run argv and answers the queries colima.py makes."""
 
     def __init__(
         self,
-        mise_ls: list[dict[str, object]] | None = None,
-        mise_env: dict[str, str] | None = None,
+        mise_which_colima: bool = False,
+        vms: list[dict[str, str]] | None = None,
+        colima_context_works: bool = False,
     ) -> None:
-        self.mise_ls = mise_ls
-        self.mise_env = mise_env or {}
+        self.mise_which_colima = mise_which_colima
+        self.vms = vms or []
+        self.colima_context_works = colima_context_works
         self.calls: list[list[str]] = []
 
     def __call__(self, args: list[str], **_kwargs: object) -> mock.Mock:
         self.calls.append(args)
-        if args == MISE_LS:
-            if self.mise_ls is None:
-                raise FileNotFoundError("mise")
-            return mock.Mock(stdout=json.dumps(self.mise_ls))
-        if args == MISE_ENV:
-            return mock.Mock(stdout=json.dumps(self.mise_env))
-        return mock.Mock(stdout="")
+        if args[1:] == ["which", "colima"]:
+            return mock.Mock(returncode=0 if self.mise_which_colima else 1)
+        if args == LIST_VMS:
+            stdout = "".join(json.dumps(vm) + "\n" for vm in self.vms)
+            return mock.Mock(returncode=0, stdout=stdout)
+        if args == CHECK_CONTEXT:
+            return mock.Mock(returncode=0 if self.colima_context_works else 1)
+        return mock.Mock(returncode=0, stdout="")
 
 
-@pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("COLIMA_HOME", raising=False)
-    return tmp_path
-
-
-@pytest.fixture
-def machine() -> Iterator[None]:
-    sysconf = {"SC_NPROCESSORS_ONLN": 10, "SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 2**21}
-    with mock.patch("devservices.utils.colima.os.sysconf", side_effect=sysconf.get):
+@contextmanager
+def which(tools: dict[str, str]) -> Iterator[None]:
+    with mock.patch("devservices.utils.colima.shutil.which", side_effect=tools.get):
         yield
 
 
-def test_find_colima_source_prefers_mise_pin() -> None:
-    fake = FakeRun(mise_ls=PINNED_COLIMA)
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    sysconf = {"SC_NPROCESSORS_ONLN": 10, "SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 2**21}
+    with mock.patch("devservices.utils.colima.os.sysconf", side_effect=sysconf.get):
+        yield tmp_path
+
+
+def test_find_colima_source_prefers_mise_which() -> None:
+    fake = FakeRun(mise_which_colima=True)
     with (
         mock.patch("subprocess.run", fake),
-        mock.patch("devservices.utils.colima.shutil.which", return_value="/devenv"),
+        which({"mise": MISE, "devenv": "/devenv"}),
     ):
-        assert find_colima_source() is ColimaSource.MISE
+        assert find_colima_source() == MiseColima(MISE)
+    assert fake.calls == [[MISE, "which", "colima"]]
 
 
-def test_find_colima_source_falls_back_to_devenv_without_mise() -> None:
-    fake = FakeRun(mise_ls=None)
+def test_find_colima_source_uses_mise_shim_on_path(tmp_path: Path) -> None:
+    mise = tmp_path / "bin" / "mise"
+    mise.parent.mkdir()
+    mise.touch()
+    shim = tmp_path / "shims" / "colima"
+    shim.parent.mkdir()
+    shim.symlink_to(mise)
+    fake = FakeRun()
     with (
         mock.patch("subprocess.run", fake),
-        mock.patch("devservices.utils.colima.shutil.which", return_value="/devenv"),
+        which({"colima": str(shim), "devenv": "/devenv"}),
     ):
-        assert find_colima_source() is ColimaSource.DEVENV
+        assert find_colima_source() == MiseColima(str(mise.resolve()))
 
 
-def test_find_colima_source_falls_back_to_devenv_without_mise_pin() -> None:
-    fake = FakeRun(mise_ls=[])
+def test_find_colima_source_falls_back_to_devenv(tmp_path: Path) -> None:
+    devenv_colima = tmp_path / "colima"
+    devenv_colima.write_text("#!/bin/sh\n")
+    fake = FakeRun(mise_which_colima=False)
     with (
         mock.patch("subprocess.run", fake),
-        mock.patch("devservices.utils.colima.shutil.which", return_value="/devenv"),
+        which({"mise": MISE, "colima": str(devenv_colima), "devenv": "/devenv"}),
     ):
-        assert find_colima_source() is ColimaSource.DEVENV
+        assert find_colima_source() == DevenvColima()
 
 
 def test_find_colima_source_none() -> None:
-    fake = FakeRun(mise_ls=[])
-    with (
-        mock.patch("subprocess.run", fake),
-        mock.patch("devservices.utils.colima.shutil.which", return_value=None),
-    ):
+    fake = FakeRun(mise_which_colima=False)
+    with mock.patch("subprocess.run", fake), which({"mise": MISE}):
         assert find_colima_source() is None
-
-
-def test_find_colima_source_surfaces_mise_errors() -> None:
-    with (
-        mock.patch(
-            "subprocess.run", side_effect=subprocess.CalledProcessError(1, MISE_LS)
-        ),
-        pytest.raises(subprocess.CalledProcessError),
-    ):
-        find_colima_source()
 
 
 def test_start_colima_devenv() -> None:
     fake = FakeRun()
     with mock.patch("subprocess.run", fake):
-        start_colima(ColimaSource.DEVENV)
+        start_colima(DevenvColima())
     assert fake.calls == [["devenv", "colima", "start"]]
 
 
-def test_start_colima_mise_creates_vm(home: Path, machine: None) -> None:
-    colima_home = home / "colima-home"
-    fake = FakeRun(mise_env={"COLIMA_HOME": str(colima_home)})
+def test_start_colima_mise_creates_vm(machine: Path) -> None:
+    fake = FakeRun(vms=[{"name": "other", "status": "Stopped"}])
     with mock.patch("subprocess.run", fake):
-        start_colima(ColimaSource.MISE)
+        start_colima(MiseColima(MISE))
     assert fake.calls == [
-        MISE_ENV,
+        LIST_VMS,
         [
-            "mise",
+            MISE,
             "exec",
             "--",
             "colima",
@@ -133,48 +135,59 @@ def test_start_colima_mise_creates_vm(home: Path, machine: None) -> None:
             "--dns",
             "1.1.1.1",
             "--mount",
-            f"/var/folders:w,/private/tmp/colima:w,{home}:w,/tmp/sentry-profiles:w",
+            f"/var/folders:w,/private/tmp/colima:w,{machine}:w,/tmp/sentry-profiles:w",
             "--vm-type",
             "vz",
             "--mount-type",
             "virtiofs",
         ],
-        ["mise", "exec", "--", "docker", "context", "use", "colima"],
+        USE_CONTEXT,
     ]
 
 
-def test_start_colima_mise_restarts_existing_vm(
-    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_start_colima_mise_starts_stopped_vm() -> None:
+    fake = FakeRun(vms=[{"name": "default", "status": "Stopped"}])
+    with mock.patch("subprocess.run", fake):
+        start_colima(MiseColima(MISE))
+    assert fake.calls == [LIST_VMS, START_EXISTING, USE_CONTEXT]
+
+
+def test_start_colima_mise_selects_context_of_healthy_vm() -> None:
+    fake = FakeRun(
+        vms=[{"name": "default", "status": "Running"}], colima_context_works=True
+    )
+    with mock.patch("subprocess.run", fake):
+        start_colima(MiseColima(MISE))
+    assert fake.calls == [LIST_VMS, CHECK_CONTEXT, USE_CONTEXT]
+
+
+def test_start_colima_mise_restarts_unhealthy_vm(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    colima_home = home / ".colima"
-    (colima_home / "_lima" / "colima").mkdir(parents=True)
-    (colima_home / "default").mkdir()
-    # A relative path keeps the socket address under the AF_UNIX length limit.
-    monkeypatch.chdir(colima_home / "default")
-    sock = socket.socket(socket.AF_UNIX)
-    sock.bind("docker.sock")
-    fake = FakeRun()
-    try:
-        with mock.patch("subprocess.run", fake):
-            start_colima(ColimaSource.MISE)
-    finally:
-        sock.close()
-    assert fake.calls == [
-        MISE_ENV,
-        ["mise", "exec", "--", "colima", "stop", "--force"],
-        ["mise", "exec", "--", "colima", "start", "--verbose"],
-        ["mise", "exec", "--", "docker", "context", "use", "colima"],
-    ]
+    fake = FakeRun(
+        vms=[{"name": "default", "status": "Running"}], colima_context_works=False
+    )
+    with mock.patch("subprocess.run", fake):
+        start_colima(MiseColima(MISE))
+    assert fake.calls == [LIST_VMS, CHECK_CONTEXT, STOP, START_EXISTING, USE_CONTEXT]
     assert "colima seems unhealthy" in capsys.readouterr().out
 
 
-def test_start_colima_mise_uses_inherited_colima_home(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    colima_home = home / "inherited"
-    (colima_home / "_lima" / "colima").mkdir(parents=True)
-    monkeypatch.setenv("COLIMA_HOME", str(colima_home))
-    fake = FakeRun()
-    with mock.patch("subprocess.run", fake):
-        start_colima(ColimaSource.MISE)
-    assert ["mise", "exec", "--", "colima", "start", "--verbose"] in fake.calls
+def test_start_colima_mise_rejects_unexpected_vm_list() -> None:
+    with (
+        mock.patch(
+            "subprocess.run", return_value=mock.Mock(returncode=0, stdout="[]\n")
+        ),
+        pytest.raises(ValueError),
+    ):
+        start_colima(MiseColima(MISE))
+
+
+def test_start_colima_mise_surfaces_colima_failure() -> None:
+    with (
+        mock.patch(
+            "subprocess.run", side_effect=subprocess.CalledProcessError(1, LIST_VMS)
+        ),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        start_colima(MiseColima(MISE))

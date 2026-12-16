@@ -16,7 +16,8 @@ from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
 from devservices.utils.colima import NO_COLIMA_MESSAGE
-from devservices.utils.colima import ColimaSource
+from devservices.utils.colima import DevenvColima
+from devservices.utils.colima import MiseColima
 from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import ContainerNames
 from devservices.utils.docker import HealthCheckEntry
@@ -31,9 +32,7 @@ from devservices.utils.docker import wait_for_healthy
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch(
-    "devservices.utils.docker.find_colima_source", return_value=ColimaSource.DEVENV
-)
+@mock.patch("devservices.utils.docker.find_colima_source", return_value=DevenvColima())
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_starts_colima(
     mock_run: mock.Mock,
@@ -42,7 +41,7 @@ def test_check_docker_daemon_running_starts_colima(
 ) -> None:
     mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
     check_docker_daemon_running()
-    mock_start_colima.assert_called_once_with(ColimaSource.DEVENV)
+    mock_start_colima.assert_called_once_with(DevenvColima())
 
 
 @mock.patch(
@@ -50,7 +49,7 @@ def test_check_docker_daemon_running_starts_colima(
     side_effect=subprocess.CalledProcessError(1, "colima start"),
 )
 @mock.patch(
-    "devservices.utils.docker.find_colima_source", return_value=ColimaSource.MISE
+    "devservices.utils.docker.find_colima_source", return_value=MiseColima("/bin/mise")
 )
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_error(
@@ -83,7 +82,7 @@ def test_check_docker_daemon_running_without_colima(
     mock_start_colima.assert_not_called()
     out = capsys.readouterr().out
     assert NO_COLIMA_MESSAGE in out
-    assert "mise.toml" in out and "devenv" in out
+    assert "mise" in out and "devenv" in out
 
 
 @mock.patch("subprocess.run")

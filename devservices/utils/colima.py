@@ -4,80 +4,110 @@ import json
 import os
 import shutil
 import subprocess
-from enum import Enum
-from pathlib import Path
+from dataclasses import dataclass
+from typing import TypeAlias
 
 from devservices.utils.console import Console
 
 NO_COLIMA_MESSAGE = (
     "Docker is not running, and devservices found no colima to start. "
-    "Start Docker, pin colima in this repository's mise.toml, "
-    "or install devenv: https://github.com/getsentry/devenv"
+    "Start Docker, install colima with mise (https://github.com/getsentry/setup), "
+    "or install devenv (https://github.com/getsentry/devenv)."
 )
 
 
-class ColimaSource(Enum):
-    MISE = "mise"
-    DEVENV = "devenv"
+@dataclass(frozen=True)
+class MiseColima:
+    """A colima that mise resolves, run through the mise executable at this path."""
+
+    mise: str
+
+
+@dataclass(frozen=True)
+class DevenvColima:
+    """devenv's global colima."""
+
+
+ColimaSource: TypeAlias = MiseColima | DevenvColima
 
 
 def find_colima_source() -> ColimaSource | None:
-    """Prefer the colima that the current directory's mise config pins, then devenv's global colima."""
-    if _mise_pins_colima():
-        return ColimaSource.MISE
+    """Prefer a colima that mise resolves, such as getsentry/setup's global one, then devenv's."""
+    mise = _mise_resolving_colima()
+    if mise is not None:
+        return MiseColima(mise)
     if shutil.which("devenv") is not None:
-        return ColimaSource.DEVENV
+        return DevenvColima()
     return None
 
 
 def start_colima(source: ColimaSource) -> None:
     """Start colima and select its docker context. Raises subprocess.CalledProcessError on failure."""
-    if source is ColimaSource.DEVENV:
+    if isinstance(source, DevenvColima):
         subprocess.run(["devenv", "colima", "start"], check=True)
         return
 
-    # Keep the decisions and arguments the same as getsentry/sentry mise-tasks/setup/colima.
+    # Keep the decisions and new-VM arguments the same as
+    # getsentry/sentry mise-tasks/setup/colima.
     console = Console()
-    colima_home = Path(_colima_home())
-    if (colima_home / "default" / "docker.sock").is_socket():
+    status = _default_vm_status(source.mise)
+    if status == "Running":
+        if _colima_context_works(source.mise):
+            _mise_exec(source.mise, "docker", "context", "use", "colima")
+            return
         console.info("colima seems unhealthy, stopping it before a restart")
-        _mise_exec("colima", "stop", "--force")
-    if (colima_home / "_lima" / "colima").is_dir():
-        _mise_exec("colima", "start", "--verbose")
+        _mise_exec(source.mise, "colima", "stop", "--force")
+    if status is None:
+        _mise_exec(source.mise, "colima", "start", "--verbose", *_new_vm_args())
     else:
-        _mise_exec("colima", "start", "--verbose", *_new_vm_args())
-    _mise_exec("docker", "context", "use", "colima")
+        _mise_exec(source.mise, "colima", "start", "--verbose")
+    _mise_exec(source.mise, "docker", "context", "use", "colima")
 
 
-def _mise_pins_colima() -> bool:
-    # `mise which colima` fails until colima is installed. `mise ls --current`
-    # also lists a pinned colima that `mise exec` has not installed yet.
-    try:
+def _mise_resolving_colima() -> str | None:
+    mise = shutil.which("mise")
+    if mise is not None:
         result = subprocess.run(
-            ["mise", "ls", "--current", "--json", "colima"],
-            capture_output=True,
-            text=True,
-            check=True,
+            [mise, "which", "colima"], capture_output=True, text=True
         )
-    except FileNotFoundError:
-        return False
-    tools: object = json.loads(result.stdout)
-    if not isinstance(tools, list):
-        raise ValueError(f"Unexpected `mise ls --json` output: {result.stdout}")
-    return bool(tools)
+        if result.returncode == 0:
+            return mise
+    # A mise shim is a link to the mise executable.
+    colima = shutil.which("colima")
+    if colima is not None:
+        target = os.path.realpath(colima)
+        if os.path.basename(target) == "mise":
+            return target
+    return None
 
 
-def _colima_home() -> str:
+def _default_vm_status(mise: str) -> str | None:
+    """Return the status of colima's default VM, or None if it does not exist."""
     result = subprocess.run(
-        ["mise", "env", "--json"], capture_output=True, text=True, check=True
+        [mise, "exec", "--", "colima", "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    mise_env: object = json.loads(result.stdout)
-    if not isinstance(mise_env, dict):
-        raise ValueError(f"Unexpected `mise env --json` output: {result.stdout}")
-    colima_home = mise_env.get("COLIMA_HOME") or os.environ.get("COLIMA_HOME")
-    if isinstance(colima_home, str) and colima_home:
-        return colima_home
-    return os.path.expanduser("~/.colima")
+    for line in result.stdout.splitlines():
+        instance: object = json.loads(line)
+        if not isinstance(instance, dict):
+            raise ValueError(f"Unexpected `colima list --json` output: {line}")
+        if instance.get("name") == "default":
+            status = instance.get("status")
+            if not isinstance(status, str):
+                raise ValueError(f"Unexpected `colima list --json` output: {line}")
+            return status
+    return None
+
+
+def _colima_context_works(mise: str) -> bool:
+    result = subprocess.run(
+        [mise, "exec", "--", "docker", "--context=colima", "version"],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
 
 
 def _new_vm_args() -> list[str]:
@@ -104,5 +134,5 @@ def _new_vm_args() -> list[str]:
     ]
 
 
-def _mise_exec(*command: str) -> None:
-    subprocess.run(["mise", "exec", "--", *command], check=True)
+def _mise_exec(mise: str, *command: str) -> None:
+    subprocess.run([mise, "exec", "--", *command], check=True)
