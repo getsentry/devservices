@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import xmlrpc.client
@@ -9,6 +10,7 @@ from unittest import mock
 import pytest
 from freezegun import freeze_time
 
+from devservices import constants
 from devservices.constants import DEVSERVICES_DIR_NAME
 from devservices.exceptions import SupervisorConfigError
 from devservices.exceptions import SupervisorConnectionError
@@ -62,25 +64,22 @@ def test_unix_socket_transport_make_connection(
 
 @pytest.fixture
 def supervisor_manager(tmp_path: Path) -> SupervisorManager:
-    with mock.patch(
-        "devservices.utils.supervisor.DEVSERVICES_SUPERVISOR_CONFIG_DIR", tmp_path
-    ):
-        config = {
-            "x-sentry-service-config": {
-                "version": 0.1,
-                "service_name": "test-service",
-                "dependencies": {
-                    "test-program": {"description": "Test program"},
-                },
-                "modes": {},
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "test-service",
+            "dependencies": {
+                "test-program": {"description": "Test program"},
             },
-            "x-programs": {"test_program": {"command": "python test_program.py"}},
-        }
-        create_config_file(tmp_path, config)
-        service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
-        return SupervisorManager(
-            service_name="test-service", service_config_path=str(service_config_path)
-        )
+            "modes": {},
+        },
+        "x-programs": {"test_program": {"command": "python test_program.py"}},
+    }
+    create_config_file(tmp_path, config)
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+    return SupervisorManager(
+        service_name="test-service", service_config_path=str(service_config_path)
+    )
 
 
 def test_init_with_config_file(supervisor_manager: SupervisorManager) -> None:
@@ -96,77 +95,65 @@ def test_init_with_nonexistent_config() -> None:
 
 
 def test_init_with_empty_config_file(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.supervisor.DEVSERVICES_SUPERVISOR_CONFIG_DIR", tmp_path
-    ):
-        # Create an empty service config YAML file
-        service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
-        service_config_path.parent.mkdir(parents=True, exist_ok=True)
-        service_config_path.write_text("")
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+    service_config_path.parent.mkdir(parents=True, exist_ok=True)
+    service_config_path.write_text("")
 
-        with pytest.raises(
-            SupervisorConfigError, match=f"Config file {service_config_path} is empty"
-        ):
-            SupervisorManager(
-                service_name="test-service",
-                service_config_path=str(service_config_path),
-            )
+    with pytest.raises(
+        SupervisorConfigError, match=f"Config file {service_config_path} is empty"
+    ):
+        SupervisorManager(
+            service_name="test-service",
+            service_config_path=str(service_config_path),
+        )
 
 
 def test_supervisor_program_defaults(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.supervisor.DEVSERVICES_SUPERVISOR_CONFIG_DIR", tmp_path
-    ):
-        # Create a service config YAML file with minimal x-programs config
-        service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
-        service_config_path.parent.mkdir(parents=True, exist_ok=True)
-        service_config_path.write_text(
-            """
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+    service_config_path.parent.mkdir(parents=True, exist_ok=True)
+    service_config_path.write_text(
+        """
 x-programs:
   test_program:
     command: python test_program.py
             """
-        )
+    )
 
-        manager = SupervisorManager(
-            service_name="test-service", service_config_path=str(service_config_path)
-        )
+    manager = SupervisorManager(
+        service_name="test-service", service_config_path=str(service_config_path)
+    )
 
-        # Read the generated supervisor config to check defaults were applied
-        with open(manager.config_file_path, "r") as f:
-            config_content = f.read()
+    # Read the generated supervisor config to check defaults were applied
+    with open(manager.config_file_path, "r") as f:
+        config_content = f.read()
 
-        assert "autostart = false" in config_content
-        assert "autorestart = true" in config_content
+    assert "autostart = false" in config_content
+    assert "autorestart = true" in config_content
 
 
 def test_supervisor_program_custom_values_override_defaults(tmp_path: Path) -> None:
-    with mock.patch(
-        "devservices.utils.supervisor.DEVSERVICES_SUPERVISOR_CONFIG_DIR", tmp_path
-    ):
-        # Create a service config YAML file with custom autostart/autorestart values
-        service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
-        service_config_path.parent.mkdir(parents=True, exist_ok=True)
-        service_config_path.write_text(
-            """
+    service_config_path = tmp_path / DEVSERVICES_DIR_NAME / "config.yml"
+    service_config_path.parent.mkdir(parents=True, exist_ok=True)
+    service_config_path.write_text(
+        """
 x-programs:
   test_program:
     command: python test_program.py
     autostart: false
     autorestart: true
             """
-        )
+    )
 
-        manager = SupervisorManager(
-            service_name="test-service", service_config_path=str(service_config_path)
-        )
+    manager = SupervisorManager(
+        service_name="test-service", service_config_path=str(service_config_path)
+    )
 
-        # Read the generated supervisor config to check custom values were used
-        with open(manager.config_file_path, "r") as f:
-            config_content = f.read()
+    # Read the generated supervisor config to check custom values were used
+    with open(manager.config_file_path, "r") as f:
+        config_content = f.read()
 
-        assert "autostart = false" in config_content
-        assert "autorestart = true" in config_content
+    assert "autostart = false" in config_content
+    assert "autorestart = true" in config_content
 
 
 @mock.patch("devservices.utils.supervisor.xmlrpc.client.ServerProxy")
@@ -398,10 +385,11 @@ def test_stop_process_not_running(
 
 
 def test_extend_config_file(
-    supervisor_manager: SupervisorManager, tmp_path: Path
+    supervisor_manager: SupervisorManager,
 ) -> None:
-    assert supervisor_manager.config_file_path == str(
-        tmp_path / "test-service.processes.conf"
+    config_dir = constants.DEVSERVICES_SUPERVISOR_CONFIG_DIR
+    assert supervisor_manager.config_file_path == os.path.join(
+        config_dir, "test-service.processes.conf"
     )
     with open(supervisor_manager.config_file_path, "r") as f:
         assert (
@@ -412,13 +400,13 @@ autorestart = true
 command = python test_program.py
 
 [unix_http_server]
-file = {tmp_path}/test-service.sock
+file = {config_dir}/test-service.sock
 
 [supervisord]
-pidfile = {tmp_path}/test-service.pid
+pidfile = {config_dir}/test-service.pid
 
 [supervisorctl]
-serverurl = unix://{tmp_path}/test-service.sock
+serverurl = unix://{config_dir}/test-service.sock
 
 [rpcinterface:supervisor]
 supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface

@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from collections.abc import Iterator
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
+from devservices import constants
 from devservices.utils.state import SCHEMA_VERSION
 from devservices.utils.state import ServiceRepo
 from devservices.utils.state import ServiceRuntime
@@ -27,10 +26,8 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def state_db(tmp_path: Path) -> Iterator[Path]:
-    state_db_file = tmp_path / "state"
-    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)):
-        yield state_db_file
+def state_db() -> Path:
+    return Path(constants.STATE_DB_FILE)
 
 
 def _repo(repo_path: Path) -> ServiceRepo:

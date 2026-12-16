@@ -7,31 +7,23 @@ from unittest import mock
 
 from freezegun import freeze_time
 
+from devservices import constants
 from devservices.constants import DEVSERVICES_LATEST_VERSION_CACHE_TTL
 from devservices.constants import DEVSERVICES_RELEASES_URL
 from devservices.utils.check_for_update import check_for_update
 
 
 @mock.patch("devservices.utils.check_for_update.urlopen")
-def test_check_for_update_not_cached(mock_urlopen: mock.Mock, tmp_path: Path) -> None:
+def test_check_for_update_not_cached(mock_urlopen: mock.Mock) -> None:
     mock_response = mock.mock_open(read_data=b'{"tag_name": "1.0.0"}').return_value
     mock_response.status = 200
     mock_urlopen.side_effect = [mock_response]
-    cache_dir = tmp_path / "cache"
-    cached_file = cache_dir / "latest_version.txt"
+    cached_file = Path(constants.DEVSERVICES_LATEST_VERSION_CACHE_FILE)
     with (
         freeze_time("2024-05-14 05:43:21"),
         mock.patch(
             "devservices.utils.check_for_update.os.path.getmtime",
             return_value=datetime.now().timestamp(),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_CACHE_DIR",
-            str(cache_dir),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_LATEST_VERSION_CACHE_FILE",
-            str(cached_file),
         ),
     ):
         assert check_for_update() == "1.0.0"
@@ -43,34 +35,20 @@ def test_check_for_update_not_cached(mock_urlopen: mock.Mock, tmp_path: Path) ->
 
 
 @mock.patch("devservices.utils.check_for_update.urlopen")
-def test_check_for_update_no_cache_not_ok(
-    mock_urlopen: mock.Mock, tmp_path: Path
-) -> None:
+def test_check_for_update_no_cache_not_ok(mock_urlopen: mock.Mock) -> None:
     mock_response = mock.mock_open().return_value
     mock_response.status = 500
     mock_urlopen.side_effect = [mock_response]
-    cache_dir = tmp_path / "cache"
-    cached_file = cache_dir / "latest_version.txt"
-    with (
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_CACHE_DIR",
-            str(cache_dir),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_LATEST_VERSION_CACHE_FILE",
-            str(cached_file),
-        ),
-    ):
-        assert check_for_update() is None
-        mock_urlopen.assert_called_once_with(DEVSERVICES_RELEASES_URL)
+    cached_file = Path(constants.DEVSERVICES_LATEST_VERSION_CACHE_FILE)
+    assert check_for_update() is None
+    mock_urlopen.assert_called_once_with(DEVSERVICES_RELEASES_URL)
 
-        assert not cached_file.exists()
+    assert not cached_file.exists()
 
 
 @mock.patch("devservices.utils.check_for_update.urlopen")
-def test_check_for_update_cached_fresh(mock_urlopen: mock.Mock, tmp_path: Path) -> None:
-    cache_dir = tmp_path / "cache"
-    cached_file = cache_dir / "latest_version.txt"
+def test_check_for_update_cached_fresh(mock_urlopen: mock.Mock) -> None:
+    cached_file = Path(constants.DEVSERVICES_LATEST_VERSION_CACHE_FILE)
     with (
         freeze_time("2024-05-14 05:43:21"),
         mock.patch(
@@ -81,30 +59,19 @@ def test_check_for_update_cached_fresh(mock_urlopen: mock.Mock, tmp_path: Path) 
                 + timedelta(minutes=1)
             ).timestamp(),
         ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_CACHE_DIR",
-            str(cache_dir),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_LATEST_VERSION_CACHE_FILE",
-            str(cached_file),
-        ),
     ):
-        cache_dir.mkdir()
+        cached_file.parent.mkdir()
         cached_file.write_text("1.0.0")
         assert check_for_update() == "1.0.0"
         mock_urlopen.assert_not_called()
 
 
 @mock.patch("devservices.utils.check_for_update.urlopen")
-def test_check_for_update_cached_stale_without_update(
-    mock_urlopen: mock.Mock, tmp_path: Path
-) -> None:
+def test_check_for_update_cached_stale_without_update(mock_urlopen: mock.Mock) -> None:
     mock_response = mock.mock_open(read_data=b'{"tag_name": "1.0.0"}').return_value
     mock_response.status = 200
     mock_urlopen.side_effect = [mock_response]
-    cache_dir = tmp_path / "cache"
-    cached_file = cache_dir / "latest_version.txt"
+    cached_file = Path(constants.DEVSERVICES_LATEST_VERSION_CACHE_FILE)
     with (
         freeze_time("2024-05-14 05:43:21"),
         mock.patch(
@@ -113,16 +80,8 @@ def test_check_for_update_cached_stale_without_update(
                 datetime.now() - DEVSERVICES_LATEST_VERSION_CACHE_TTL
             ).timestamp(),
         ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_CACHE_DIR",
-            str(cache_dir),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_LATEST_VERSION_CACHE_FILE",
-            str(cached_file),
-        ),
     ):
-        cache_dir.mkdir()
+        cached_file.parent.mkdir()
         cached_file.write_text("1.0.0")
         assert check_for_update() == "1.0.0"
         mock_urlopen.assert_called_once_with(DEVSERVICES_RELEASES_URL)
@@ -133,14 +92,11 @@ def test_check_for_update_cached_stale_without_update(
 
 
 @mock.patch("devservices.utils.check_for_update.urlopen")
-def test_check_for_update_cached_stale_with_update(
-    mock_urlopen: mock.Mock, tmp_path: Path
-) -> None:
+def test_check_for_update_cached_stale_with_update(mock_urlopen: mock.Mock) -> None:
     mock_response = mock.mock_open(read_data=b'{"tag_name": "1.0.1"}').return_value
     mock_response.status = 200
     mock_urlopen.side_effect = [mock_response]
-    cache_dir = tmp_path / "cache"
-    cached_file = cache_dir / "latest_version.txt"
+    cached_file = Path(constants.DEVSERVICES_LATEST_VERSION_CACHE_FILE)
     with (
         freeze_time("2024-05-14 05:43:21"),
         mock.patch(
@@ -151,16 +107,8 @@ def test_check_for_update_cached_stale_with_update(
                 - timedelta(minutes=1)
             ).timestamp(),
         ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_CACHE_DIR",
-            str(cache_dir),
-        ),
-        mock.patch(
-            "devservices.utils.check_for_update.DEVSERVICES_LATEST_VERSION_CACHE_FILE",
-            str(cached_file),
-        ),
     ):
-        cache_dir.mkdir()
+        cached_file.parent.mkdir()
         cached_file.write_text("1.0.0")
         assert check_for_update() == "1.0.1"
         mock_urlopen.assert_called_once_with(DEVSERVICES_RELEASES_URL)
