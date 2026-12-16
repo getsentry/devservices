@@ -14,7 +14,6 @@ from devservices.constants import DependencyType
 from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ConfigValidationError
-from devservices.utils.supervisor import ProgramData
 from devservices.utils.supervisor import SupervisorManager
 
 VALID_VERSIONS = [0.1]
@@ -166,7 +165,7 @@ def load_service_config_from_file(
 
 
 def load_supervisor_programs_from_programs_data(
-    service_config_path: str, service_name: str, programs_data: ProgramData
+    service_config_path: str, service_name: str, programs_data: object
 ) -> set[str]:
     if not programs_data:
         return set()
