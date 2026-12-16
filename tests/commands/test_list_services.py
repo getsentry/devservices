@@ -142,8 +142,10 @@ def test_list_running_services_config_error(
     record_service_repo("example-service", str(tmp_path / "code" / "example-service"))
 
     args = Namespace(service_name=None, all=False)
-    list_services(args)
+    with pytest.raises(SystemExit) as exc_info:
+        list_services(args)
 
+    assert exc_info.value.code == 1
     captured = capsys.readouterr()
 
     assert (
