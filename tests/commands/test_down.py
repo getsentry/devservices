@@ -230,6 +230,41 @@ def test_down_no_config_file(
     mock_remove_service_entry.assert_not_called()
 
 
+def test_down_missing_coderoot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "example-service",
+            "dependencies": {"redis": {"description": "Redis"}},
+            "modes": {"default": ["redis"]},
+        },
+        "services": {"redis": {"image": "redis:6.2.14-alpine"}},
+    }
+    service_path = tmp_path / "example-service"
+    create_config_file(service_path, config)
+    os.chdir(service_path)
+
+    with (
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
+        mock.patch("devservices.utils.devenv.home", str(tmp_path / "home")),
+    ):
+        state = State()
+        state.update_service_entry(
+            "example-service", "default", StateTables.STARTED_SERVICES
+        )
+        with pytest.raises(SystemExit) as excinfo:
+            down(Namespace(service_name=None, debug=False, exclude_local=False))
+        assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
+            "example-service"
+        ]
+
+    assert excinfo.value.code == 1
+    coderoot = tmp_path / "home" / "code"
+    assert f"Code root {coderoot} does not exist" in capsys.readouterr().out
+
+
 @mock.patch("devservices.utils.docker_compose.subprocess.run")
 @mock.patch("devservices.utils.state.State.remove_service_entry")
 def test_down_error(
