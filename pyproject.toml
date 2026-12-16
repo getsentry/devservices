@@ -17,16 +17,13 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "build",
     "freezegun",
     "mypy",
     "prek>=0.5.10",
     "pytest>=9.0.3",
     "pytest-cov",
     "ruff",
-    "setuptools>=84.1.0",
     "shellcheck-py",
-    "wheel",
     "types-PyYAML",
     "pytest-xdist>=3.5.0",
 ]
