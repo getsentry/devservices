@@ -142,6 +142,7 @@ def probe_host(tools: ColimaTools, offline: bool) -> HostProbe:
         subprocess.run(
             [*docker, "image", "inspect", _HOST_CHECK_IMAGE],
             capture_output=True,
+            check=False,
             env=tools.env(),
         ).returncode
         == 0
@@ -150,6 +151,7 @@ def probe_host(tools: ColimaTools, offline: bool) -> HostProbe:
         pull = subprocess.run(
             [*docker, "pull", _HOST_CHECK_IMAGE],
             capture_output=True,
+            check=False,
             text=True,
             env=tools.env(),
         )
@@ -180,6 +182,7 @@ def probe_host(tools: ColimaTools, offline: bool) -> HostProbe:
                     f"/bin/echo hi | /bin/nc -w {_NC_TIMEOUT_SECONDS} host.docker.internal {port}",
                 ],
                 capture_output=True,
+                check=False,
                 text=True,
                 env=tools.env(),
             )
@@ -235,7 +238,11 @@ def _default_vm_exists(tools: ColimaTools) -> bool:
 
 def _colima_running(tools: ColimaTools) -> bool:
     result = subprocess.run(
-        [tools.colima, "status"], capture_output=True, text=True, env=tools.env()
+        [tools.colima, "status"],
+        capture_output=True,
+        check=False,
+        text=True,
+        env=tools.env(),
     )
     return result.returncode == 0
 
@@ -244,6 +251,7 @@ def _colima_healthy(tools: ColimaTools, offline: bool) -> bool:
     result = subprocess.run(
         [tools.docker, "--context=colima", "version"],
         capture_output=True,
+        check=False,
         text=True,
         env=tools.env(),
     )

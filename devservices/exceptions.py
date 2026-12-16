@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import override
-
 
 class ServiceNotFoundError(Exception):
     """Raised when a service is not found."""
@@ -220,7 +218,6 @@ class SupervisorProcessError(SupervisorError):
 class DependencyCycleError(Exception):
     """Raised when service dependencies form a cycle."""
 
-    @override
     def __init__(self, cycle: list[str]) -> None:
         self.cycle = cycle
         super().__init__(f"Dependency cycle detected: {' -> '.join(cycle)}")

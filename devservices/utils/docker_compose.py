@@ -10,7 +10,7 @@ import re
 import shlex
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import NamedTuple
 
 from packaging import version
@@ -287,7 +287,7 @@ def get_docker_compose_commands_to_run(
 
 
 @contextlib.contextmanager
-def compose_project_lock(project_name: str) -> Iterator[None]:
+def compose_project_lock(project_name: str) -> Generator[None]:
     """Let one devservices process at a time change the containers of a compose project.
 
     Two docker compose commands that recreate the same container at the same

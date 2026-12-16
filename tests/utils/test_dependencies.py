@@ -4,6 +4,7 @@ import io
 import os
 import urllib.error
 import zipfile
+from email.message import Message
 from pathlib import Path
 from unittest import mock
 
@@ -126,7 +127,7 @@ def test_fetch_dependency_client_error_not_retried(tmp_path: Path) -> None:
         url="https://api.github.com/repos/getsentry/test-repo/zipball/main",
         code=404,
         msg="Not Found",
-        hdrs=None,  # type: ignore[arg-type]
+        hdrs=Message(),
         fp=None,
     )
     urlopen_mock = mock.patch(
@@ -144,7 +145,7 @@ def _http_error(code: int, msg: str) -> urllib.error.HTTPError:
         url="https://api.github.com/repos/getsentry/test-repo/zipball/main",
         code=code,
         msg=msg,
-        hdrs=None,  # type: ignore[arg-type]
+        hdrs=Message(),
         fp=None,
     )
 

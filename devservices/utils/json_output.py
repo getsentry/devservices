@@ -6,7 +6,7 @@ import sys
 from argparse import ArgumentParser
 from argparse import Namespace
 from collections.abc import Callable
-from collections.abc import Iterator
+from collections.abc import Generator
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextlib import redirect_stdout
@@ -27,18 +27,26 @@ def json_requested(args: Namespace) -> bool:
 
 
 @contextmanager
-def json_mode(enabled: bool) -> Iterator[TextIO]:
+def json_mode(enabled: bool) -> Generator[TextIO]:
     """Yield the stream for the JSON document.
 
     When enabled, everything else written to stdout goes to stderr, so stdout
     carries only the JSON document.
     """
-    stdout = sys.stdout
+    stdout = _stdout()
     if not enabled:
         yield stdout
         return
     with redirect_stdout(sys.stderr):
         yield stdout
+
+
+def _stdout() -> TextIO:
+    stdout = sys.stdout
+    if stdout is None:
+        raise RuntimeError("sys.stdout is None")
+    # typeshed types sys.stdout as `TextIO | MaybeNone`, where MaybeNone is Any; None is excluded above.
+    return stdout  # ty: ignore[unsound-return]
 
 
 def json_command(

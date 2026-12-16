@@ -24,16 +24,19 @@ def readme_json_example(heading: str) -> object:
     return json.loads(block)
 
 
-def object_key_sets(value: object) -> set[frozenset[str]]:
+def object_key_sets(value: object) -> set[frozenset[object]]:
     """Return the key set of every JSON object in value."""
+    key_sets: set[frozenset[object]] = set()
     if isinstance(value, dict):
-        key_sets = {frozenset(value)}
-        for item in value.values():
-            key_sets |= object_key_sets(item)
-        return key_sets
-    if isinstance(value, list):
-        return set().union(*(object_key_sets(item) for item in value))
-    return set()
+        key_sets.add(frozenset(value))
+        children: list[object] = list(value.values())
+    elif isinstance(value, list):
+        children = list(value)
+    else:
+        children = []
+    for item in children:
+        key_sets |= object_key_sets(item)
+    return key_sets
 
 
 @pytest.mark.parametrize(

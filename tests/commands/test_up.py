@@ -406,27 +406,27 @@ def test_up_pull_error_timeout(
 
     args = Namespace(service_name=None, debug=False, mode="default")
 
-    with pytest.raises(SystemExit):
-        with mock.patch(
-            "devservices.utils.docker_compose.subprocess.run",
-            side_effect=[
-                subprocess.CalledProcessError(
-                    returncode=1, output="", stderr="TLS handshake timeout", cmd=""
-                ),
-                subprocess.CalledProcessError(
-                    returncode=1, output="", stderr="TLS handshake timeout", cmd=""
-                ),
-                subprocess.CalledProcessError(
-                    returncode=1, output="", stderr="TLS handshake timeout", cmd=""
-                ),
-                subprocess.CalledProcessError(
-                    returncode=1, output="", stderr="TLS handshake timeout", cmd=""
-                ),
-                subprocess.CalledProcessError(
-                    returncode=1, output="", stderr="TLS handshake timeout", cmd=""
-                ),
-            ],
-        ) as mock_subprocess_run:
+    with mock.patch(
+        "devservices.utils.docker_compose.subprocess.run",
+        side_effect=[
+            subprocess.CalledProcessError(
+                returncode=1, output="", stderr="TLS handshake timeout", cmd=""
+            ),
+            subprocess.CalledProcessError(
+                returncode=1, output="", stderr="TLS handshake timeout", cmd=""
+            ),
+            subprocess.CalledProcessError(
+                returncode=1, output="", stderr="TLS handshake timeout", cmd=""
+            ),
+            subprocess.CalledProcessError(
+                returncode=1, output="", stderr="TLS handshake timeout", cmd=""
+            ),
+            subprocess.CalledProcessError(
+                returncode=1, output="", stderr="TLS handshake timeout", cmd=""
+            ),
+        ],
+    ) as mock_subprocess_run:
+        with pytest.raises(SystemExit):
             up(args)
 
     # assert multiple failed calls
@@ -622,7 +622,6 @@ def test_up_docker_compose_container_lookup_error(
     )
 
     with (
-        pytest.raises(SystemExit),
         mock.patch(
             "devservices.commands.up._pull_dependency_images",
         ) as mock_pull_dependency_images,
@@ -644,7 +643,8 @@ def test_up_docker_compose_container_lookup_error(
             ),
         ) as mock_get_container_names_for_project,
     ):
-        up(args)
+        with pytest.raises(SystemExit):
+            up(args)
 
     mock_pull_dependency_images.assert_called_once_with(
         DockerComposeCommand(
@@ -763,7 +763,6 @@ def test_up_docker_compose_container_healthcheck_failed(
     )
 
     with (
-        pytest.raises(SystemExit),
         mock.patch(
             "devservices.commands.up._pull_dependency_images",
         ) as mock_pull_dependency_images,
@@ -780,7 +779,8 @@ def test_up_docker_compose_container_healthcheck_failed(
             return_value=["container1", "container2"],
         ) as mock_get_container_names_for_project,
     ):
-        up(args)
+        with pytest.raises(SystemExit):
+            up(args)
 
     mock_pull_dependency_images.assert_called_once_with(
         DockerComposeCommand(
@@ -1017,7 +1017,6 @@ def test_up_mode_does_not_exist(
     args = Namespace(service_name=None, debug=False, mode="test", exclude_local=False)
 
     with (
-        pytest.raises(SystemExit),
         mock.patch(
             "devservices.commands.up._pull_dependency_images",
         ) as mock_pull_dependency_images,
@@ -1034,7 +1033,8 @@ def test_up_mode_does_not_exist(
             return_value=["example-service"],
         ),
     ):
-        up(args)
+        with pytest.raises(SystemExit):
+            up(args)
 
     mock_pull_dependency_images.assert_not_called()
 

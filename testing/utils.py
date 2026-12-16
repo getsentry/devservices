@@ -26,9 +26,7 @@ def get_resource_path(resource_name: str) -> Path:
     return Path(TESTING_DIR, "resources", resource_name)
 
 
-def create_config_file(
-    tmp_path: Path, config: dict[str, object] | dict[str, dict[str, object]]
-) -> None:
+def create_config_file(tmp_path: Path, config: Mapping[str, object]) -> None:
     devservices_dir = Path(tmp_path, DEVSERVICES_DIR_NAME)
     devservices_dir.mkdir(parents=True, exist_ok=True)
     tmp_file = Path(devservices_dir, "config.yml")
@@ -38,7 +36,17 @@ def create_config_file(
 
 def run_git_command(command: list[str], cwd: Path) -> None:
     subprocess.run(
-        ["git", *command], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        [
+            "git",
+            "-c",
+            "user.name=devservices tests",
+            "-c",
+            "user.email=devservices-tests@example.com",
+            *command,
+        ],
+        cwd=cwd,
+        check=True,
+        stdout=subprocess.DEVNULL,
     )
 
 

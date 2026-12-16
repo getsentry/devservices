@@ -1245,10 +1245,6 @@ def test_bring_down_containerized_service_with_remote_dependency(
         },
     }
     create_config_file(example_service_path, example_service_config)
-    run_git_command(["add", "."], cwd=example_service_path)
-    run_git_command(
-        ["commit", "-m", "Add devservices config"], cwd=example_service_path
-    )
 
     mock_install_and_verify_dependencies.return_value = {
         InstalledRemoteDependency(
