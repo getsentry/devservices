@@ -58,7 +58,7 @@ current_version = metadata.version("devservices")
 # devservices supports both sentry-sdk 2.x and 3.x
 sentry_sdk_major_version = int(SENTRY_SDK_VERSION.split(".")[0])
 
-error_trace_ids = set()
+error_trace_ids: set[str] = set()
 
 # Commands that run docker. The others only read configs and state, or run
 # supervisor programs, so they work while Docker is down.
@@ -79,20 +79,51 @@ def before_send_error(event: Event, hint: Hint) -> Event | None:
     if isinstance(exc, BaseException) and is_environment_error(exc):
         return None
     if event["level"] != "info":
-        error_trace_ids.add(event["contexts"]["trace"]["trace_id"])
+        trace_id = event["contexts"]["trace"]["trace_id"]
+        if isinstance(trace_id, str):
+            error_trace_ids.add(trace_id)
     return event
 
 
+def sentry_sdk_version_options(
+    major_version: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the LoggingIntegration options and the extra init options for a sentry-sdk major version.
+
+    sentry-sdk 3.x renamed LoggingIntegration's sentry_logs_level option to level
+    and captures Sentry logs by default, which 2.x only does with capture_sentry_logs.
+    3.x also changed defaults that 2.x had: it no longer turns error logs into
+    events, attaches stack traces to messages, adds the user to spans and logs, and
+    sends every stack frame variable. The 3.x options keep the 2.x behavior.
+    """
+    if major_version < 3:
+        return {"sentry_logs_level": logging.DEBUG, "capture_sentry_logs": True}, {}
+    denylist = {
+        "mode": "denylist",
+        "terms": ["forwarded", "-ip", "remote-", "via", "-user"],
+    }
+    return {"level": logging.DEBUG, "event_level": logging.ERROR}, {
+        "attach_stacktrace": False,
+        "data_collection": {
+            "user_info": False,
+            "http_bodies": [],
+            "graphql": {"document": False, "variables": False},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "mcp": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "http_headers": {"request": denylist},
+            "cookies": denylist,
+            "url_query_params": denylist,
+            "stack_frame_variables": {"mode": "denylist"},
+        },
+    }
+
+
 if not disable_sentry:
-    # sentry-sdk 3.x renamed LoggingIntegration's sentry_logs_level option to level
-    # and captures Sentry logs by default, which 2.x only does with capture_sentry_logs
-    if sentry_sdk_major_version >= 3:
-        logging_integration_options: dict[str, Any] = {"level": logging.DEBUG}
-    else:
-        logging_integration_options = {
-            "sentry_logs_level": logging.DEBUG,
-            "capture_sentry_logs": True,
-        }
+    logging_integration_options, version_init_options = sentry_sdk_version_options(
+        sentry_sdk_major_version
+    )
 
     init(
         dsn="https://56470da7302c16e83141f62f88e46449@o1.ingest.us.sentry.io/4507946704961536",
@@ -114,6 +145,7 @@ if not disable_sentry:
         environment=sentry_environment,
         before_send=before_send_error,
         release=current_version,
+        **version_init_options,
     )
     username = getpass.getuser()
     set_user({"username": username})

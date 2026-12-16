@@ -248,3 +248,29 @@ def test_before_send_keeps_other_errors(exc: BaseException) -> None:
     event, hint = _event_for(exc)
 
     assert before_send_error(event, hint) is event
+
+
+def test_sentry_sdk_3_keeps_sentry_sdk_2_behavior() -> None:
+    import logging
+
+    from devservices.main import sentry_sdk_version_options
+
+    logging_options, init_options = sentry_sdk_version_options(3)
+
+    assert logging_options == {"level": logging.DEBUG, "event_level": logging.ERROR}
+    assert init_options["attach_stacktrace"] is False
+    data_collection = init_options["data_collection"]
+    assert isinstance(data_collection, dict)
+    assert data_collection["user_info"] is False
+    assert data_collection["stack_frame_variables"] == {"mode": "denylist"}
+
+
+def test_sentry_sdk_2_options() -> None:
+    import logging
+
+    from devservices.main import sentry_sdk_version_options
+
+    assert sentry_sdk_version_options(2) == (
+        {"sentry_logs_level": logging.DEBUG, "capture_sentry_logs": True},
+        {},
+    )
