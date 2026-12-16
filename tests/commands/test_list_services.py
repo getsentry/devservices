@@ -12,6 +12,7 @@ from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import create_mock_git_repo
+from testing.utils import record_service_repo
 
 
 @mock.patch("devservices.utils.state.State.get_service_entries")
@@ -45,7 +46,7 @@ def test_list_running_services_starting(
             },
         }
         create_config_file(tmp_path / "code" / "example-service", config)
-        State().update_service_repo_path(
+        record_service_repo(
             "example-service", str(tmp_path / "code" / "example-service")
         )
 
@@ -99,7 +100,7 @@ def test_list_running_services_started(
             },
         }
         create_config_file(tmp_path / "code" / "example-service", config)
-        State().update_service_repo_path(
+        record_service_repo(
             "example-service", str(tmp_path / "code" / "example-service")
         )
 
@@ -150,7 +151,7 @@ def test_list_running_services_config_error(
             },
         }
         create_config_file(tmp_path / "code" / "example-service", config)
-        State().update_service_repo_path(
+        record_service_repo(
             "example-service", str(tmp_path / "code" / "example-service")
         )
 
@@ -196,7 +197,7 @@ def test_list_all_services(
             },
         }
         create_config_file(tmp_path / "code" / "example-service", config)
-        State().update_service_repo_path(
+        record_service_repo(
             "example-service", str(tmp_path / "code" / "example-service")
         )
 
@@ -241,3 +242,17 @@ def test_list_services_none_known(
     assert "No services found. devservices lists the services" in (
         capsys.readouterr().out
     )
+
+
+def test_list_running_services_unresolved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    os.chdir(tmp_path)
+    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
+        State().update_service_entry(
+            "unresolved", "default", StateTables.STARTED_SERVICES
+        )
+        list_services(Namespace(all=False))
+    out = capsys.readouterr().out
+    assert "- unresolved\n  status: running\n  location: unknown\n" in out
+    assert "Run `devservices up` in unresolved's repository" in out

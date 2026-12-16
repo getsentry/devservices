@@ -17,12 +17,12 @@ from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import DockerError
 from devservices.utils.colima import NO_COLIMA_MESSAGE
-from devservices.utils.colima import DevenvColima
-from devservices.utils.colima import MiseColima
+from devservices.utils.colima import ColimaTools
 from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import ContainerNames
 from devservices.utils.docker import HealthCheckEntry
 from devservices.utils.docker import check_all_containers_healthy
+from devservices.utils.docker import check_colima_health
 from devservices.utils.docker import check_docker_daemon_running
 from devservices.utils.docker import get_container_health
 from devservices.utils.docker import get_matching_containers
@@ -31,31 +31,31 @@ from devservices.utils.docker import get_volumes_for_containers
 from devservices.utils.docker import stop_containers
 from devservices.utils.docker import wait_for_healthy
 
+TOOLS = ColimaTools(colima="/t/colima", limactl="/t/limactl", docker="/t/docker")
+
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_source", return_value=DevenvColima())
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_starts_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_source: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
     mock_start_colima: mock.Mock,
 ) -> None:
     mock_run.side_effect = subprocess.CalledProcessError(1, "docker info")
     check_docker_daemon_running()
-    mock_start_colima.assert_called_once_with(DevenvColima())
+    mock_start_colima.assert_called_once_with(TOOLS, False)
 
 
 @mock.patch(
     "devservices.utils.docker.start_colima",
     side_effect=subprocess.CalledProcessError(1, "colima start"),
 )
-@mock.patch(
-    "devservices.utils.docker.find_colima_source", return_value=MiseColima("/bin/mise")
-)
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_error(
     mock_run: mock.Mock,
-    _mock_find_colima_source: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
     _mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -69,13 +69,11 @@ def test_check_docker_daemon_running_error(
 
 
 @mock.patch("devservices.utils.docker.start_colima", side_effect=ColimaUnhealthyError())
-@mock.patch(
-    "devservices.utils.docker.find_colima_source", return_value=MiseColima("/bin/mise")
-)
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_unhealthy_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_source: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
     _mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -86,11 +84,11 @@ def test_check_docker_daemon_running_unhealthy_colima(
 
 
 @mock.patch("devservices.utils.docker.start_colima")
-@mock.patch("devservices.utils.docker.find_colima_source", return_value=None)
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=None)
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running_without_colima(
     mock_run: mock.Mock,
-    _mock_find_colima_source: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
     mock_start_colima: mock.Mock,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -100,25 +98,78 @@ def test_check_docker_daemon_running_without_colima(
     mock_start_colima.assert_not_called()
     out = capsys.readouterr().out
     assert NO_COLIMA_MESSAGE in out
-    assert "mise" in out and "devenv" in out
+    assert "getsentry/setup" in out and "getsentry/devenv" in out
 
 
-@mock.patch("devservices.utils.colima.shutil.which", return_value=None)
-@mock.patch("subprocess.run")
-def test_check_docker_daemon_running_without_mise_or_devenv(
-    mock_run: mock.Mock, _mock_which: mock.Mock
+def _docker_context(context: str) -> mock.Mock:
+    return mock.Mock(stdout=f"{context}\n", returncode=0)
+
+
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("subprocess.run", return_value=_docker_context("colima"))
+def test_check_colima_health_checks_colima_context(
+    mock_run: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
+    mock_start_colima: mock.Mock,
 ) -> None:
-    def run(args: list[str], **_kwargs: object) -> None:
-        if args == ["docker", "info"]:
-            raise subprocess.CalledProcessError(1, args)
-        raise FileNotFoundError(args[0])
-
-    mock_run.side_effect = run
-    with pytest.raises(DockerDaemonNotRunningError):
-        check_docker_daemon_running()
+    check_colima_health(offline=True)
     mock_run.assert_called_once_with(
-        ["docker", "info"], capture_output=True, text=True, check=True
+        ["docker", "context", "show"], capture_output=True, text=True, check=True
     )
+    mock_start_colima.assert_called_once_with(TOOLS, True)
+
+
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("subprocess.run", return_value=_docker_context("desktop-linux"))
+def test_check_colima_health_ignores_other_contexts(
+    _mock_run: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
+    mock_start_colima: mock.Mock,
+) -> None:
+    check_colima_health(offline=False)
+    mock_start_colima.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [subprocess.CalledProcessError(1, "docker context show"), FileNotFoundError()],
+)
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("subprocess.run")
+def test_check_colima_health_without_docker_context(
+    mock_run: mock.Mock, mock_start_colima: mock.Mock, error: Exception
+) -> None:
+    mock_run.side_effect = error
+    check_colima_health(offline=False)
+    mock_start_colima.assert_not_called()
+
+
+@mock.patch("devservices.utils.docker.start_colima")
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=None)
+@mock.patch("subprocess.run", return_value=_docker_context("colima"))
+def test_check_colima_health_without_colima_tools(
+    _mock_run: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
+    mock_start_colima: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    check_colima_health(offline=False)
+    mock_start_colima.assert_not_called()
+    assert "did not find colima" in capsys.readouterr().out
+
+
+@mock.patch("devservices.utils.docker.start_colima", side_effect=ColimaUnhealthyError())
+@mock.patch("devservices.utils.docker.find_colima_tools", return_value=TOOLS)
+@mock.patch("subprocess.run", return_value=_docker_context("colima"))
+def test_check_colima_health_unhealthy(
+    _mock_run: mock.Mock,
+    _mock_find_colima_tools: mock.Mock,
+    _mock_start_colima: mock.Mock,
+) -> None:
+    with pytest.raises(DockerDaemonNotRunningError):
+        check_colima_health(offline=False)
 
 
 @mock.patch("subprocess.run")

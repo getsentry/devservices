@@ -30,12 +30,14 @@ from devservices.utils.dependencies import InstalledRemoteDependency
 from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.docker_compose import DockerComposeCommand
 from devservices.utils.services import Service
+from devservices.utils.state import ServiceRepo
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import create_mock_git_repo
 from testing.utils import make_zip_bytes
+from testing.utils import record_service_repo
 from testing.utils import run_git_command
 from testing.utils import url_dispatch
 
@@ -140,7 +142,9 @@ def test_toggle_nothing_running(
         )
 
         assert state.get_service_runtime("example-service") == ServiceRuntime.LOCAL
-        assert state.get_service_repo_path("example-service") == str(service_path)
+        assert state.get_service_repo("example-service") == ServiceRepo(
+            str(service_path), str(service_path / "devservices" / "config.yml")
+        )
 
         captured = capsys.readouterr()
 
@@ -275,7 +279,7 @@ def test_toggle_dependent_service_running(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
-        State().update_service_repo_path("example-service", str(example_service_path))
+        record_service_repo("example-service", str(example_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -304,7 +308,7 @@ def test_toggle_dependent_service_running(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
@@ -587,13 +591,13 @@ def test_handle_transition_to_local_runtime_naming_conflict(
             },
         }
         create_config_file(other_repo_path, other_config)
-        State().update_service_repo_path("other-service", str(other_repo_path))
+        record_service_repo("other-service", str(other_repo_path))
         run_git_command(["add", "."], cwd=other_repo_path)
         run_git_command(["commit", "-m", "Add devservices config"], cwd=other_repo_path)
 
         other_service_path = tmp_path / "code" / "other"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         example_config = {
             "x-sentry-service-config": {
@@ -611,7 +615,7 @@ def test_handle_transition_to_local_runtime_naming_conflict(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
-        State().update_service_repo_path("example-service", str(example_service_path))
+        record_service_repo("example-service", str(example_service_path))
 
         install_and_verify_dependencies(
             Service(
@@ -829,7 +833,7 @@ def test_handle_transition_to_containerized_runtime_with_dependent_services(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
-        State().update_service_repo_path("example-service", str(example_service_path))
+        record_service_repo("example-service", str(example_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -858,7 +862,7 @@ def test_handle_transition_to_containerized_runtime_with_dependent_services(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",

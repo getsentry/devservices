@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from devservices.commands.down import _get_dependent_service
 from devservices.commands.down import bring_down_supervisor_programs
 from devservices.commands.down import down
 from devservices.configs.service_config import Dependency
@@ -27,6 +28,7 @@ from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import make_zip_bytes
+from testing.utils import record_service_repo
 from testing.utils import url_dispatch
 
 
@@ -496,6 +498,7 @@ def test_down_overlapping_services(
         create_config_file(example_service_path, example_config)
         create_config_file(other_service_path, other_config)
 
+        record_service_repo("other-service", other_service_path)
         os.chdir(example_service_path)
 
         state = State()
@@ -613,7 +616,7 @@ def test_down_does_not_stop_service_being_used_by_another_service(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
-        State().update_service_repo_path("example-service", str(example_service_path))
+        record_service_repo("example-service", str(example_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -642,7 +645,7 @@ def test_down_does_not_stop_service_being_used_by_another_service(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
@@ -769,7 +772,7 @@ def test_down_does_not_stop_nested_service_being_used_by_another_service(
 
         child_service_path = tmp_path / "code" / "child-service"
         create_config_file(child_service_path, child_config)
-        State().update_service_repo_path("child-service", str(child_service_path))
+        record_service_repo("child-service", str(child_service_path))
 
         parent_config = {
             "x-sentry-service-config": {
@@ -817,9 +820,7 @@ def test_down_does_not_stop_nested_service_being_used_by_another_service(
 
         grandparent_service_path = tmp_path / "code" / "other-service"
         create_config_file(grandparent_service_path, grandparent_config)
-        State().update_service_repo_path(
-            "grandparent-service", str(grandparent_service_path)
-        )
+        record_service_repo("grandparent-service", str(grandparent_service_path))
 
         with mock.patch(
             "devservices.utils.dependencies.urllib.request.urlopen",
@@ -922,7 +923,7 @@ def test_down_overlapping_non_remote_services(
 
         redis_service_path = tmp_path / "code" / "redis"
         create_config_file(redis_service_path, redis_config)
-        State().update_service_repo_path("redis", str(redis_service_path))
+        record_service_repo("redis", str(redis_service_path))
 
         example_config = {
             "x-sentry-service-config": {
@@ -950,7 +951,7 @@ def test_down_overlapping_non_remote_services(
 
         example_service_path = tmp_path / "code" / "example-service"
         create_config_file(example_service_path, example_config)
-        State().update_service_repo_path("example-service", str(example_service_path))
+        record_service_repo("example-service", str(example_service_path))
         os.chdir(example_service_path)
 
         state = State()
@@ -1064,9 +1065,7 @@ def test_down_local_service_with_dependent_service_running(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
-        State().update_service_repo_path(
-            "local-runtime-service", str(local_runtime_service_path)
-        )
+        record_service_repo("local-runtime-service", str(local_runtime_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -1095,7 +1094,7 @@ def test_down_local_service_with_dependent_service_running(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         os.chdir(local_runtime_service_path)
 
@@ -1253,9 +1252,7 @@ def test_down_shared_and_local_dependencies(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
-        State().update_service_repo_path(
-            "local-runtime-service", str(local_runtime_service_path)
-        )
+        record_service_repo("local-runtime-service", str(local_runtime_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -1284,7 +1281,7 @@ def test_down_shared_and_local_dependencies(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 
@@ -1593,3 +1590,28 @@ def test_bring_down_supervisor_programs_success(
 
     mock_stop_supervisor_daemon.assert_called_once()
     mock_stop_process.assert_called_once_with("supervisor-program")
+
+
+def test_get_dependent_service_keeps_service_used_by_unresolved_service(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    os.chdir(tmp_path)
+    with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
+        state = State()
+        state.update_service_entry(
+            "unresolved", "default", StateTables.STARTED_SERVICES
+        )
+        service = Service(
+            name="example-service",
+            repo_path=str(tmp_path / "example-service"),
+            config=ServiceConfig(
+                version=0.1,
+                service_name="example-service",
+                dependencies={},
+                modes={"default": []},
+            ),
+        )
+        assert _get_dependent_service(service, {"unresolved"}, state) == "unresolved"
+    assert "unresolved is running, but devservices does not know its repository" in (
+        capsys.readouterr().out
+    )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 from argparse import Namespace
@@ -9,6 +10,7 @@ from unittest.mock import call
 
 import pytest
 
+from devservices.commands.up import add_parser as up_add_parser
 from devservices.commands.up import bring_up_supervisor_programs
 from devservices.commands.up import up
 from devservices.configs.service_config import Dependency
@@ -21,17 +23,22 @@ from devservices.exceptions import ConfigError
 from devservices.exceptions import ContainerHealthcheckFailedError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DockerComposeError
+from devservices.exceptions import DockerDaemonNotRunningError
 from devservices.exceptions import ServiceNotFoundError
 from devservices.exceptions import SupervisorConfigError
 from devservices.exceptions import SupervisorError
 from devservices.utils.docker_compose import DockerComposeCommand
 from devservices.utils.services import Service
+from devservices.utils.state import ServiceRepo
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import make_zip_bytes
+from testing.utils import record_service_repo
 from testing.utils import url_dispatch
+from testing.utils import write_devenv_config
+from testing.utils import write_pre_repo_state_db
 
 
 @mock.patch("devservices.utils.state.State.remove_service_entry")
@@ -164,7 +171,9 @@ def test_up_simple(
         mock_remove_service_entry.assert_called_once_with(
             "example-service", StateTables.STARTING_SERVICES
         )
-        assert State().get_service_repo_path("example-service") == str(service_path)
+        assert State().get_service_repo("example-service") == ServiceRepo(
+            str(service_path), str(service_path / "devservices" / "config.yml")
+        )
 
         mock_check_all_containers_healthy.assert_called_once()
         captured = capsys.readouterr()
@@ -1483,9 +1492,7 @@ def test_up_dependency_set_to_local(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
-        State().update_service_repo_path(
-            "local-runtime-service", str(local_runtime_service_path)
-        )
+        record_service_repo("local-runtime-service", str(local_runtime_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -1517,7 +1524,7 @@ def test_up_dependency_set_to_local(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 
@@ -1814,9 +1821,7 @@ def test_up_nested_dependency_set_to_local(
 
         local_runtime_service_path = tmp_path / "code" / "local-runtime-service"
         create_config_file(local_runtime_service_path, local_runtime_config)
-        State().update_service_repo_path(
-            "local-runtime-service", str(local_runtime_service_path)
-        )
+        record_service_repo("local-runtime-service", str(local_runtime_service_path))
 
         child_config = {
             "x-sentry-service-config": {
@@ -1842,7 +1847,7 @@ def test_up_nested_dependency_set_to_local(
 
         child_service_path = tmp_path / "code" / "child-service"
         create_config_file(child_service_path, child_config)
-        State().update_service_repo_path("child-service", str(child_service_path))
+        record_service_repo("child-service", str(child_service_path))
 
         other_config = {
             "x-sentry-service-config": {
@@ -1866,7 +1871,7 @@ def test_up_nested_dependency_set_to_local(
         }
         other_service_path = tmp_path / "code" / "other-service"
         create_config_file(other_service_path, other_config)
-        State().update_service_repo_path("other-service", str(other_service_path))
+        record_service_repo("other-service", str(other_service_path))
 
         os.chdir(other_service_path)
 
@@ -2841,3 +2846,138 @@ def test_bring_up_supervisor_programs_wrong_directory(
 
     mock_start_supervisor_daemon.assert_not_called()
     mock_start_process.assert_not_called()
+
+
+def test_up_local_runtime_dependency_toggled_before_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    local-runtime-service was toggled to the local runtime before state recorded
+    repositories. `up` in other-service finds it through devenv's coderoot and starts it.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    coderoot = tmp_path / "code"
+    write_devenv_config(home, str(coderoot))
+    redis_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "redis",
+            "dependencies": {"redis": {"description": "Redis"}},
+            "modes": {"default": ["redis"]},
+        },
+        "services": {"redis": {"image": "redis:6.2.14-alpine"}},
+    }
+    redis_remote = {
+        "description": "Redis",
+        "remote": {
+            "repo_name": "redis",
+            "branch": "main",
+            "repo_link": "https://github.com/getsentry/redis",
+        },
+    }
+    local_runtime_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "local-runtime-service",
+            "dependencies": {"redis": redis_remote},
+            "modes": {"default": ["redis"]},
+        },
+    }
+    other_config = {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": "other-service",
+            "dependencies": {
+                "redis": redis_remote,
+                "local-runtime-service": {
+                    "description": "Local runtime service",
+                    "remote": {
+                        "repo_name": "local-runtime-service",
+                        "branch": "main",
+                        "repo_link": "https://github.com/getsentry/local-runtime-service",
+                    },
+                },
+            },
+            "modes": {"default": ["redis", "local-runtime-service"]},
+        },
+    }
+    create_config_file(coderoot / "local-runtime-service", local_runtime_config)
+    create_config_file(coderoot / "other-service", other_config)
+    state_db_file = tmp_path / "state"
+    write_pre_repo_state_db(
+        state_db_file,
+        runtimes={"local-runtime-service": ServiceRuntime.LOCAL.value},
+    )
+    os.chdir(coderoot / "other-service")
+    with (
+        mock.patch(
+            "devservices.commands.up.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
+            str(tmp_path / "dependency-dir"),
+        ),
+        mock.patch(
+            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
+            str(tmp_path / "dependency-dir"),
+        ),
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)),
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=url_dispatch(
+                {
+                    "redis": make_zip_bytes(redis_config),
+                    "local-runtime-service": make_zip_bytes(local_runtime_config),
+                }
+            ),
+        ),
+        mock.patch("devservices.commands.up._pull_dependency_images"),
+        mock.patch("devservices.commands.up._bring_up_dependency"),
+        mock.patch(
+            "devservices.commands.up.get_container_names_for_project",
+            return_value=[],
+        ),
+        mock.patch("devservices.commands.up.check_all_containers_healthy"),
+    ):
+        up(
+            Namespace(
+                service_name=None, debug=False, mode="default", exclude_local=False
+            )
+        )
+        state = State()
+        assert sorted(state.get_service_entries(StateTables.STARTED_SERVICES)) == [
+            "local-runtime-service",
+            "other-service",
+        ]
+        assert state.get_services_by_runtime(ServiceRuntime.LOCAL) == [
+            "local-runtime-service"
+        ]
+
+
+def _parse_up(argv: list[str]) -> Namespace:
+    parser = argparse.ArgumentParser()
+    up_add_parser(parser.add_subparsers())
+    return parser.parse_args(["up", *argv])
+
+
+@mock.patch("devservices.commands.up.up")
+@mock.patch("devservices.commands.up.check_colima_health")
+def test_up_command_checks_colima_health_once(
+    mock_check_colima_health: mock.Mock, mock_up: mock.Mock
+) -> None:
+    args = _parse_up(["--offline"])
+    args.func(args)
+    mock_check_colima_health.assert_called_once_with(offline=True)
+    mock_up.assert_called_once_with(args)
+
+
+@mock.patch("devservices.commands.up.up")
+@mock.patch(
+    "devservices.commands.up.check_colima_health",
+    side_effect=DockerDaemonNotRunningError(),
+)
+def test_up_command_stops_when_colima_stays_unhealthy(
+    _mock_check_colima_health: mock.Mock, mock_up: mock.Mock
+) -> None:
+    args = _parse_up([])
+    with pytest.raises(SystemExit):
+        args.func(args)
+    mock_up.assert_not_called()

@@ -1,64 +1,70 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from devservices.exceptions import ColimaUnhealthyError
-from devservices.utils.colima import DevenvColima
-from devservices.utils.colima import MiseColima
-from devservices.utils.colima import container_reaches_host
-from devservices.utils.colima import find_colima_source
+from devservices.utils.colima import ColimaTools
+from devservices.utils.colima import HostProbe
+from devservices.utils.colima import find_colima_tools
+from devservices.utils.colima import probe_host
 from devservices.utils.colima import start_colima
 
-MISE = "/opt/mise/bin/mise"
-LIST_VMS = [MISE, "exec", "--", "colima", "list", "--json"]
-STATUS = [MISE, "exec", "--", "colima", "status"]
-CHECK_HEALTH = [MISE, "exec", "--", "docker", "--context=colima", "version"]
-REACH_HOST = [MISE, "exec", "--", "docker", "--context=colima", "run"]
-USE_CONTEXT = [MISE, "exec", "--", "docker", "context", "use", "colima"]
-STOP = [MISE, "exec", "--", "colima", "stop", "--force"]
-START_EXISTING = [MISE, "exec", "--", "colima", "start", "--verbose"]
+# tests/conftest.py replaces shutil.which during each test.
+REAL_WHICH = shutil.which
+
+TOOLS = ColimaTools(colima="/t/colima", limactl="/t/limactl", docker="/t/docker")
+IMAGE = "busybox:1.36.1-musl"
+LIST_VMS = ["/t/colima", "list", "--json"]
+STATUS = ["/t/colima", "status"]
+CHECK_HEALTH = ["/t/docker", "--context=colima", "version"]
+INSPECT_IMAGE = ["/t/docker", "--context=colima", "image", "inspect", IMAGE]
+REACH_HOST = ["/t/docker", "--context=colima", "run"]
+USE_CONTEXT = ["/t/docker", "context", "use", "colima"]
+STOP = ["/t/colima", "stop", "--force"]
+START_EXISTING = ["/t/colima", "start", "--verbose"]
 DEFAULT_VM = {"name": "default", "status": "Stopped"}
+PROBE = [INSPECT_IMAGE, REACH_HOST]
 
 
 class FakeRun:
     """Records each subprocess.run argv and answers the queries colima.py makes.
 
     `healthy` answers the `docker --context=colima version` checks in order.
-    `reaches_host` answers the host connectivity checks in order, which only
-    run after a passing version check. Their argv is recorded as REACH_HOST.
+    `probe_codes` gives the exit codes of the host connectivity containers in
+    order, which only run after a passing version check. Their argv is recorded
+    as REACH_HOST.
     """
 
     def __init__(
         self,
-        mise_which_colima: bool = False,
         vms: list[dict[str, str]] | None = None,
         running: bool = False,
         healthy: list[bool] | None = None,
-        reaches_host: list[bool] | None = None,
+        probe_codes: list[int] | None = None,
     ) -> None:
-        self.mise_which_colima = mise_which_colima
         self.vms = vms or []
         self.running = running
         self.healthy = list(healthy or [])
-        self.reaches_host = reaches_host
+        self.probe_codes = probe_codes
         self.calls: list[list[str]] = []
+        self.envs: list[object] = []
 
-    def __call__(self, args: list[str], **_kwargs: object) -> mock.Mock:
+    def __call__(self, args: list[str], **kwargs: object) -> mock.Mock:
+        self.envs.append(kwargs.get("env"))
         if args[: len(REACH_HOST)] == REACH_HOST:
             self.calls.append(REACH_HOST)
-            reaches = True if self.reaches_host is None else self.reaches_host.pop(0)
-            return mock.Mock(returncode=0 if reaches else 1)
-        self.calls.append(args)
-        if args[1:] == ["which", "colima"]:
-            return mock.Mock(returncode=0 if self.mise_which_colima else 1)
+            code = 0 if self.probe_codes is None else self.probe_codes.pop(0)
+            return mock.Mock(returncode=code, stderr="")
+        self.calls.append(list(args))
         if args == LIST_VMS:
             stdout = "".join(json.dumps(vm) + "\n" for vm in self.vms)
             return mock.Mock(returncode=0, stdout=stdout)
@@ -66,13 +72,7 @@ class FakeRun:
             return mock.Mock(returncode=0 if self.running else 1)
         if args == CHECK_HEALTH:
             return mock.Mock(returncode=0 if self.healthy.pop(0) else 1)
-        return mock.Mock(returncode=0, stdout="")
-
-
-@contextmanager
-def which(tools: dict[str, str]) -> Iterator[None]:
-    with mock.patch("devservices.utils.colima.shutil.which", side_effect=tools.get):
-        yield
+        return mock.Mock(returncode=0, stdout="", stderr="")
 
 
 @pytest.fixture
@@ -83,67 +83,77 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield tmp_path
 
 
-def test_find_colima_source_prefers_mise_which() -> None:
-    fake = FakeRun(mise_which_colima=True)
-    with (
-        mock.patch("subprocess.run", fake),
-        which({"mise": MISE, "devenv": "/devenv"}),
-    ):
-        assert find_colima_source() == MiseColima(MISE)
-    assert fake.calls == [[MISE, "which", "colima"]]
+@pytest.fixture
+def real_which(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", REAL_WHICH)
 
 
-def test_find_colima_source_uses_mise_shim_on_path(tmp_path: Path) -> None:
-    mise = tmp_path / "bin" / "mise"
-    mise.parent.mkdir()
-    mise.touch()
-    shim = tmp_path / "shims" / "colima"
-    shim.parent.mkdir()
-    shim.symlink_to(mise)
-    fake = FakeRun()
-    with (
-        mock.patch("subprocess.run", fake),
-        which({"colima": str(shim), "devenv": "/devenv"}),
-    ):
-        assert find_colima_source() == MiseColima(str(mise.resolve()))
+def _executables(directory: Path, *names: str) -> dict[str, str]:
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for name in names:
+        path = directory / name
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        paths[name] = str(path)
+    return paths
 
 
-def test_find_colima_source_falls_back_to_devenv(tmp_path: Path) -> None:
-    devenv_colima = tmp_path / "colima"
-    devenv_colima.write_text("#!/bin/sh\n")
-    fake = FakeRun(mise_which_colima=False)
-    with (
-        mock.patch("subprocess.run", fake),
-        which({"mise": MISE, "colima": str(devenv_colima), "devenv": "/devenv"}),
-    ):
-        assert find_colima_source() == DevenvColima()
+@pytest.mark.usefixtures("real_which")
+def test_find_colima_tools_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    on_path = _executables(tmp_path / "bin", "colima", "limactl", "docker")
+    _executables(
+        tmp_path / "home/.local/share/sentry-devenv/bin", "colima", "limactl", "docker"
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert find_colima_tools() == ColimaTools(**on_path)
 
 
-def test_find_colima_source_none() -> None:
-    fake = FakeRun(mise_which_colima=False)
-    with mock.patch("subprocess.run", fake), which({"mise": MISE}):
-        assert find_colima_source() is None
+@pytest.mark.usefixtures("real_which")
+def test_find_colima_tools_in_devenv_bin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    on_path = _executables(tmp_path / "bin", "colima")
+    devenv = _executables(
+        tmp_path / "home/.local/share/sentry-devenv/bin", "colima", "limactl", "docker"
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert find_colima_tools() == ColimaTools(
+        colima=on_path["colima"], limactl=devenv["limactl"], docker=devenv["docker"]
+    )
 
 
-def test_start_colima_devenv() -> None:
-    fake = FakeRun()
-    with mock.patch("subprocess.run", fake):
-        start_colima(DevenvColima())
-    assert fake.calls == [["devenv", "colima", "start"]]
+@pytest.mark.usefixtures("real_which")
+@pytest.mark.parametrize("missing", ["colima", "limactl", "docker"])
+def test_find_colima_tools_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    names = [name for name in ("colima", "limactl", "docker") if name != missing]
+    _executables(tmp_path / "bin", *names)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert find_colima_tools() is None
 
 
-def test_start_colima_mise_creates_vm(machine: Path) -> None:
+def test_colima_tools_env_puts_tool_dirs_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin")
+    tools = ColimaTools(colima="/a/colima", limactl="/b/limactl", docker="/a/docker")
+    assert tools.env()["PATH"] == os.pathsep.join(["/a", "/b", "/usr/bin"])
+
+
+def test_start_colima_creates_vm(machine: Path) -> None:
     fake = FakeRun(vms=[{"name": "other", "status": "Stopped"}], healthy=[True])
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
     assert fake.calls == [
         STATUS,
         LIST_VMS,
         [
-            MISE,
-            "exec",
-            "--",
-            "colima",
+            "/t/colima",
             "start",
             "--verbose",
             "--cpus",
@@ -165,37 +175,46 @@ def test_start_colima_mise_creates_vm(machine: Path) -> None:
         ],
         USE_CONTEXT,
         CHECK_HEALTH,
-        REACH_HOST,
+        *PROBE,
     ]
+    assert all(env == TOOLS.env() for env in fake.envs)
 
 
-def test_start_colima_mise_starts_stopped_vm() -> None:
+def test_start_colima_starts_stopped_vm() -> None:
     fake = FakeRun(vms=[DEFAULT_VM], healthy=[True])
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
     assert fake.calls == [
         STATUS,
         LIST_VMS,
         START_EXISTING,
         USE_CONTEXT,
         CHECK_HEALTH,
-        REACH_HOST,
+        *PROBE,
     ]
 
 
-def test_start_colima_mise_selects_context_of_healthy_vm() -> None:
+def test_start_colima_selects_context_of_healthy_vm() -> None:
     fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[True])
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
-    assert fake.calls == [STATUS, CHECK_HEALTH, REACH_HOST, USE_CONTEXT]
+        start_colima(TOOLS)
+    assert fake.calls == [STATUS, CHECK_HEALTH, *PROBE, USE_CONTEXT]
 
 
-def test_start_colima_mise_restarts_unhealthy_vm(
+def test_start_colima_offline_skips_probe(capsys: pytest.CaptureFixture[str]) -> None:
+    fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[True])
+    with mock.patch("subprocess.run", fake):
+        start_colima(TOOLS, offline=True)
+    assert fake.calls == [STATUS, CHECK_HEALTH, USE_CONTEXT]
+    assert "Skipping colima's host connectivity check" in capsys.readouterr().out
+
+
+def test_start_colima_restarts_unhealthy_vm(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[False, True])
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
     assert fake.calls == [
         STATUS,
         CHECK_HEALTH,
@@ -204,39 +223,51 @@ def test_start_colima_mise_restarts_unhealthy_vm(
         START_EXISTING,
         USE_CONTEXT,
         CHECK_HEALTH,
-        REACH_HOST,
+        *PROBE,
     ]
     assert "stopping it before a restart" in capsys.readouterr().out
 
 
-def test_start_colima_mise_recovers_with_one_restart(
+def test_start_colima_recovers_with_one_restart(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     fake = FakeRun(vms=[DEFAULT_VM], healthy=[False, True])
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
     start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
-    assert fake.calls == [STATUS, *start, STOP, *start, REACH_HOST]
+    assert fake.calls == [STATUS, *start, STOP, *start, *PROBE]
     assert "attempting one recovery restart" in capsys.readouterr().out
 
 
-def test_start_colima_mise_restarts_when_container_cannot_reach_host() -> None:
-    fake = FakeRun(vms=[DEFAULT_VM], healthy=[True, True], reaches_host=[False, True])
+def test_start_colima_restarts_when_container_cannot_reach_host() -> None:
+    fake = FakeRun(
+        vms=[DEFAULT_VM], running=True, healthy=[True, True], probe_codes=[1, 0]
+    )
     with mock.patch("subprocess.run", fake):
-        start_colima(MiseColima(MISE))
-    start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH, REACH_HOST]
-    assert fake.calls == [STATUS, *start, STOP, *start]
+        start_colima(TOOLS)
+    start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH, *PROBE]
+    assert fake.calls == [STATUS, CHECK_HEALTH, *PROBE, STOP, *start]
 
 
-def test_start_colima_mise_fails_when_restart_does_not_recover() -> None:
+def test_start_colima_keeps_vm_when_probe_cannot_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake = FakeRun(vms=[DEFAULT_VM], running=True, healthy=[True], probe_codes=[125])
+    with mock.patch("subprocess.run", fake):
+        start_colima(TOOLS)
+    assert fake.calls == [STATUS, CHECK_HEALTH, *PROBE, USE_CONTEXT]
+    assert "the check container did not run" in capsys.readouterr().out
+
+
+def test_start_colima_fails_when_restart_does_not_recover() -> None:
     fake = FakeRun(vms=[DEFAULT_VM], healthy=[False, False])
     with mock.patch("subprocess.run", fake), pytest.raises(ColimaUnhealthyError):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
     start = [LIST_VMS, START_EXISTING, USE_CONTEXT, CHECK_HEALTH]
     assert fake.calls == [STATUS, *start, STOP, *start]
 
 
-def test_start_colima_mise_rejects_unexpected_vm_list() -> None:
+def test_start_colima_rejects_unexpected_vm_list() -> None:
     with (
         mock.patch(
             "subprocess.run",
@@ -244,10 +275,10 @@ def test_start_colima_mise_rejects_unexpected_vm_list() -> None:
         ),
         pytest.raises(ValueError),
     ):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
 
 
-def test_start_colima_mise_surfaces_colima_failure() -> None:
+def test_start_colima_surfaces_colima_failure() -> None:
     def run(args: list[str], **_kwargs: object) -> mock.Mock:
         if args == LIST_VMS:
             raise subprocess.CalledProcessError(1, args)
@@ -257,12 +288,25 @@ def test_start_colima_mise_surfaces_colima_failure() -> None:
         mock.patch("subprocess.run", side_effect=run),
         pytest.raises(subprocess.CalledProcessError),
     ):
-        start_colima(MiseColima(MISE))
+        start_colima(TOOLS)
 
 
-CONNECTING_DOCKER = """\
-import socket, sys
-port = int(sys.argv[-1].rsplit(" ", 1)[1])
+# A fake tool: it appends its argv to LOG, then exits with the code of the
+# first RULES prefix that matches, or connects to the port in its last
+# argument when the code is "connect".
+FAKE_TOOL = """\
+import json, socket, sys
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write(json.dumps([NAME, *args]) + "\\n")
+for prefix, action in RULES:
+    if args[: len(prefix)] == prefix:
+        break
+else:
+    sys.exit(0)
+if action != "connect":
+    sys.exit(action)
+port = int(args[-1].rsplit(" ", 1)[1])
 with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
     conn.sendall(b"hi\\n")
     conn.settimeout(5)
@@ -273,34 +317,113 @@ with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
     sys.exit(0 if received == b"" else 1)
 """
 
-FAILING_DOCKER = "import sys; sys.exit(125)\n"
 
-
-def _fake_docker(tmp_path: Path, source: str) -> tuple[Path, Path]:
-    """Write a docker executable that logs its argv, then runs source."""
-    log = tmp_path / "argv"
-    script = tmp_path / "docker"
-    script.write_text(
+def _fake_tool(
+    directory: Path, name: str, log: Path, rules: list[tuple[list[str], object]]
+) -> str:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(
         f"#!{sys.executable}\n"
-        f"import sys; open({str(log)!r}, 'w').write('\\0'.join(sys.argv[1:]))\n"
-        + source
+        f"LOG = {str(log)!r}\nNAME = {name!r}\nRULES = {rules!r}\n" + FAKE_TOOL
     )
-    script.chmod(0o755)
-    return script, log
+    path.chmod(0o755)
+    return str(path)
 
 
-def test_container_reaches_host(tmp_path: Path) -> None:
-    docker, log = _fake_docker(tmp_path, CONNECTING_DOCKER)
-    assert container_reaches_host([str(docker)])
-    assert log.read_text().split("\0")[:5] == [
+def _logged(log: Path) -> list[list[str]]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def _probe_tools(tmp_path: Path, rules: list[tuple[list[str], object]]) -> ColimaTools:
+    log = tmp_path / "log"
+    docker = _fake_tool(tmp_path / "bin", "docker", log, rules)
+    return ColimaTools(colima="/t/colima", limactl="/t/limactl", docker=docker)
+
+
+INSPECT = ["--context=colima", "image", "inspect"]
+PULL = ["--context=colima", "pull"]
+RUN = ["--context=colima", "run"]
+
+
+def test_probe_host_reached(tmp_path: Path) -> None:
+    tools = _probe_tools(tmp_path, [(RUN, "connect")])
+    assert probe_host(tools, offline=False) is HostProbe.REACHED
+    inspect, run = _logged(tmp_path / "log")
+    assert inspect == ["docker", *INSPECT, IMAGE]
+    assert run[:6] == [
+        "docker",
         "--context=colima",
         "run",
         "--rm",
+        "--pull=never",
         "--add-host=host.docker.internal:host-gateway",
-        "busybox:1.36.1-musl",
     ]
 
 
-def test_container_cannot_reach_host(tmp_path: Path) -> None:
-    docker, _ = _fake_docker(tmp_path, FAILING_DOCKER)
-    assert not container_reaches_host([str(docker)])
+def test_probe_host_unreachable(tmp_path: Path) -> None:
+    tools = _probe_tools(tmp_path, [(RUN, 1)])
+    assert probe_host(tools, offline=False) is HostProbe.UNREACHABLE
+
+
+@pytest.mark.parametrize("code", [125, 126, 127])
+def test_probe_host_container_did_not_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    tools = _probe_tools(tmp_path, [(RUN, code)])
+    assert probe_host(tools, offline=False) is HostProbe.NOT_RUN
+    assert "the check container did not run" in capsys.readouterr().out
+
+
+def test_probe_host_pulls_missing_image(tmp_path: Path) -> None:
+    tools = _probe_tools(tmp_path, [(INSPECT, 1), (RUN, "connect")])
+    assert probe_host(tools, offline=False) is HostProbe.REACHED
+    assert [call[1:3] for call in _logged(tmp_path / "log")] == [
+        INSPECT[:2],
+        PULL,
+        RUN,
+    ]
+
+
+def test_probe_host_skips_when_pull_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = _probe_tools(tmp_path, [(INSPECT, 1), (PULL, 1)])
+    assert probe_host(tools, offline=False) is HostProbe.NOT_RUN
+    assert [call[1:3] for call in _logged(tmp_path / "log")] == [INSPECT[:2], PULL]
+    assert f"could not pull {IMAGE}" in capsys.readouterr().out
+
+
+def test_probe_host_skips_offline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = _probe_tools(tmp_path, [(RUN, "connect")])
+    assert probe_host(tools, offline=True) is HostProbe.NOT_RUN
+    assert _logged(tmp_path / "log") == []
+    assert "while offline" in capsys.readouterr().out
+
+
+@pytest.mark.usefixtures("real_which")
+def test_start_colima_with_tools_on_a_path_without_mise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "log"
+    bin_dir = tmp_path / "bin"
+    _fake_tool(bin_dir, "colima", log, [])
+    _fake_tool(bin_dir, "limactl", log, [])
+    _fake_tool(bin_dir, "docker", log, [(RUN, "connect")])
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    assert shutil.which("mise") is None
+    tools = find_colima_tools()
+    assert tools is not None
+    start_colima(tools)
+    assert [call[:3] for call in _logged(log)] == [
+        ["colima", "status"],
+        ["docker", "--context=colima", "version"],
+        ["docker", *INSPECT[:2]],
+        ["docker", *RUN],
+        ["docker", "context", "use"],
+    ]

@@ -15,6 +15,7 @@ from devservices.exceptions import DockerError
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
+from testing.utils import record_service_repo
 
 
 def test_reset_requires_service_name() -> None:
@@ -193,7 +194,7 @@ def test_reset_with_service_name_container_removal_error(
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         state = State()
-        state.update_service_repo_path("test-service", str(service_path))
+        record_service_repo("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -264,7 +265,7 @@ def test_reset_with_service_name_volume_removal_error(
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         state = State()
-        state.update_service_repo_path("test-service", str(service_path))
+        record_service_repo("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -330,7 +331,7 @@ def test_reset_with_service_name(
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         state = State()
-        state.update_service_repo_path("test-service", str(service_path))
+        record_service_repo("test-service", str(service_path))
         state.update_service_entry(
             "test-service", "default", StateTables.STARTED_SERVICES
         )
@@ -410,8 +411,8 @@ def test_reset_with_multiple_services_depending_on_same_service(
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         state = State()
-        state.update_service_repo_path("test-service-1", str(service_1_path))
-        state.update_service_repo_path("test-service-2", str(service_2_path))
+        record_service_repo("test-service-1", str(service_1_path))
+        record_service_repo("test-service-2", str(service_2_path))
         state.update_service_entry(
             "test-service-1", "default", StateTables.STARTED_SERVICES
         )
@@ -499,8 +500,8 @@ def test_reset_with_multiple_services_depending_on_different_service(
         mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")),
     ):
         state = State()
-        state.update_service_repo_path("test-service-1", str(service_1_path))
-        state.update_service_repo_path("test-service-2", str(service_2_path))
+        record_service_repo("test-service-1", str(service_1_path))
+        record_service_repo("test-service-2", str(service_2_path))
         state.update_service_entry(
             "test-service-1", "default", StateTables.STARTED_SERVICES
         )

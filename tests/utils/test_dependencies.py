@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import os
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -20,7 +21,6 @@ from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
-from devservices.exceptions import ServiceNotFoundError
 from devservices.utils.dependencies import DependencyNode
 from devservices.utils.dependencies import InstalledRemoteDependency
 from devservices.utils.dependencies import _fetch_dependency
@@ -32,13 +32,18 @@ from devservices.utils.dependencies import install_dependencies
 from devservices.utils.dependencies import install_dependency
 from devservices.utils.dependencies import verify_local_dependencies
 from devservices.utils.services import Service
+from devservices.utils.services import find_matching_service
 from devservices.utils.services import get_active_service_names
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
+from testing.utils import create_config_file
 from testing.utils import make_urlopen_response as _make_urlopen_response
 from testing.utils import make_zip_bytes as _make_zip_bytes
+from testing.utils import record_service_repo
 from testing.utils import url_dispatch as _url_dispatch
+from testing.utils import write_devenv_config
+from testing.utils import write_pre_repo_state_db
 
 BASIC_SERVICE_CONFIG = {
     "x-sentry-service-config": {
@@ -1138,7 +1143,7 @@ def test_install_dependencies_nested_dependency_file_contention(tmp_path: Path) 
     return_value=set(),
 )
 @mock.patch(
-    "devservices.utils.dependencies.find_matching_service",
+    "devservices.utils.dependencies.find_service_by_name",
     return_value=Service(
         name="service-3",
         repo_path="/path/to/service-3",
@@ -1222,7 +1227,7 @@ def test_get_non_shared_remote_dependencies_no_shared_dependencies(
     },
 )
 @mock.patch(
-    "devservices.utils.dependencies.find_matching_service",
+    "devservices.utils.dependencies.find_service_by_name",
     return_value=Service(
         name="service-2",
         repo_path="/path/to/service-2",
@@ -1324,7 +1329,7 @@ def test_get_non_shared_remote_dependencies_shared_dependencies(
     },
 )
 @mock.patch(
-    "devservices.utils.dependencies.find_matching_service",
+    "devservices.utils.dependencies.find_service_by_name",
     return_value=Service(
         name="service-2",
         repo_path="/path/to/service-2",
@@ -1450,7 +1455,7 @@ def test_get_non_shared_remote_dependencies_nested_shared_dependencies(
     return_value=set(),
 )
 @mock.patch(
-    "devservices.utils.dependencies.find_matching_service",
+    "devservices.utils.dependencies.find_service_by_name",
     return_value=Service(
         name="service-2",
         repo_path="/path/to/service-2",
@@ -2443,29 +2448,91 @@ def test_construct_dependency_graph_complex(tmp_path: Path) -> None:
         )
 
 
-@mock.patch(
-    "devservices.utils.services.find_matching_service",
-    side_effect=ServiceNotFoundError("Service 'stale-service' not found."),
-)
-def test_get_active_service_names_removes_stale_entries(
-    mock_find_matching_service: mock.Mock,
-    tmp_path: Path,
-) -> None:
+def test_get_active_service_names_removes_stale_entries(tmp_path: Path) -> None:
     """
-    Test that get_active_service_names(clean_stale_entries=True) removes stale entries
-    from the state DB and excludes them from the result.
+    Test that get_active_service_names(clean_stale_entries=True) removes a service whose
+    recorded repository is gone, and keeps a service with no recorded repository.
     """
+    os.chdir(tmp_path)
     with mock.patch("devservices.utils.state.STATE_DB_FILE", str(tmp_path / "state")):
         state = State()
-        state.update_service_entry("service-1", "default", StateTables.STARTED_SERVICES)
+        state.update_service_entry(
+            "unresolved-service", "default", StateTables.STARTED_SERVICES
+        )
         state.update_service_entry(
             "stale-service", "default", StateTables.STARTED_SERVICES
         )
-        # Should NOT raise ServiceNotFoundError
+        record_service_repo("stale-service", tmp_path / "removed")
         active_services = get_active_service_names(clean_stale_entries=True)
-        # Both entries are stale (mock raises for all), so none remain
-        assert len(active_services) == 0
-        # Verify the stale entries were removed from the state DB
-        remaining = state.get_service_entries(StateTables.STARTED_SERVICES)
-        assert "stale-service" not in remaining
-        assert "service-1" not in remaining
+        assert active_services == {"unresolved-service"}
+        assert state.get_service_entries(StateTables.STARTED_SERVICES) == [
+            "unresolved-service"
+        ]
+
+
+def _shared_dependency_config(service_name: str) -> dict[str, object]:
+    return {
+        "x-sentry-service-config": {
+            "version": 0.1,
+            "service_name": service_name,
+            "dependencies": {
+                "dependency-1": {
+                    "description": "dependency-1",
+                    "remote": {
+                        "repo_name": "dependency-1",
+                        "branch": "main",
+                        "repo_link": "file://path/to/dependency-1",
+                    },
+                },
+            },
+            "modes": {"default": ["dependency-1"]},
+        },
+    }
+
+
+@pytest.mark.parametrize("devenv_coderoot", [True, False])
+def test_get_non_shared_remote_dependencies_after_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, devenv_coderoot: bool
+) -> None:
+    """
+    Two services that share a remote dependency were started before state recorded
+    repositories. Stopping one keeps the dependency: the other service's repository is
+    backfilled from devenv's coderoot, or it stays in state as unresolved.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    coderoot = tmp_path / "src"
+    for service_name in ("service-1", "service-2"):
+        create_config_file(
+            coderoot / service_name, _shared_dependency_config(service_name)
+        )
+    if devenv_coderoot:
+        write_devenv_config(home, str(coderoot))
+    state_db_file = tmp_path / "state"
+    write_pre_repo_state_db(
+        state_db_file, started={"service-1": "default", "service-2": "default"}
+    )
+    os.chdir(coderoot / "service-1")
+    shared_dependency = InstalledRemoteDependency(
+        service_name="dependency-1",
+        repo_path=str(tmp_path / "dependency-1"),
+        mode="default",
+    )
+    with (
+        mock.patch("devservices.utils.state.STATE_DB_FILE", str(state_db_file)),
+        mock.patch(
+            "devservices.utils.dependencies.get_installed_remote_dependencies",
+            return_value={shared_dependency},
+        ),
+    ):
+        service_to_stop = find_matching_service()
+        assert (
+            get_non_shared_remote_dependencies(
+                service_to_stop, {shared_dependency}, exclude_local=False
+            )
+            == set()
+        )
+        assert State().get_service_entries(StateTables.STARTED_SERVICES) == [
+            "service-1",
+            "service-2",
+        ]

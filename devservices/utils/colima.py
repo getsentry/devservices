@@ -1,150 +1,132 @@
 from __future__ import annotations
 
+import enum
 import json
 import os
 import shutil
 import socket
 import subprocess
 import threading
-from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TypeAlias
 
 from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.console import Console
 
+# getsentry/devenv installs colima, limactl, and docker here.
+DEVENV_BIN_DIR = os.path.join("~", ".local", "share", "sentry-devenv", "bin")
+
 _HOST_CHECK_IMAGE = "busybox:1.36.1-musl"
 _NC_TIMEOUT_SECONDS = 3
 _ACCEPT_POLL_SECONDS = 0.2
+# `docker run` exits with these when it cannot run the container command.
+_DOCKER_RUN_FAILURE_CODES = (125, 126, 127)
 
 NO_COLIMA_MESSAGE = (
-    "Docker is not running, and devservices found no colima to start. "
-    "Start Docker, install colima with mise (https://github.com/getsentry/setup), "
-    "or install devenv (https://github.com/getsentry/devenv)."
+    "Docker is not running, and devservices did not find colima, limactl, and "
+    f"docker on PATH or in {DEVENV_BIN_DIR}. Start Docker, or install them with "
+    "getsentry/setup (https://github.com/getsentry/setup) or getsentry/devenv "
+    "(https://github.com/getsentry/devenv)."
 )
 
 
 @dataclass(frozen=True)
-class MiseColima:
-    """A colima that mise resolves, run through the mise executable at this path."""
+class ColimaTools:
+    """The colima, limactl, and docker executables that start and check colima."""
 
-    mise: str
+    colima: str
+    limactl: str
+    docker: str
 
-
-@dataclass(frozen=True)
-class DevenvColima:
-    """devenv's global colima."""
-
-
-ColimaSource: TypeAlias = MiseColima | DevenvColima
-
-
-def find_colima_source() -> ColimaSource | None:
-    """Prefer a colima that mise resolves, such as getsentry/setup's global one, then devenv's."""
-    mise = _mise_resolving_colima()
-    if mise is not None:
-        return MiseColima(mise)
-    if shutil.which("devenv") is not None:
-        return DevenvColima()
-    return None
+    def env(self) -> dict[str, str]:
+        """Return an environment whose PATH finds these tools first, as colima runs limactl and docker."""
+        tool_dirs = dict.fromkeys(
+            os.path.dirname(tool) for tool in (self.colima, self.limactl, self.docker)
+        )
+        return {
+            **os.environ,
+            "PATH": os.pathsep.join([*tool_dirs, os.environ.get("PATH", "")]),
+        }
 
 
-def start_colima(source: ColimaSource) -> None:
-    """Start colima and select its docker context.
+class HostProbe(enum.Enum):
+    """The result of checking that a container in colima reaches the host."""
+
+    REACHED = "reached"
+    UNREACHABLE = "unreachable"
+    # The probe container did not run, so the check says nothing about colima.
+    NOT_RUN = "not-run"
+
+
+def find_colima_tools() -> ColimaTools | None:
+    """Find colima, limactl, and docker on PATH, then in devenv's bin directory."""
+    devenv_bin_dir = os.path.expanduser(DEVENV_BIN_DIR)
+    found: dict[str, str] = {}
+    for name in ("colima", "limactl", "docker"):
+        path = shutil.which(name) or shutil.which(name, path=devenv_bin_dir)
+        if path is None:
+            return None
+        found[name] = path
+    return ColimaTools(**found)
+
+
+def start_colima(tools: ColimaTools, offline: bool = False) -> None:
+    """Start colima if it is down or unhealthy, and select its docker context.
 
     Raises subprocess.CalledProcessError when a command fails, and
     ColimaUnhealthyError when colima is unhealthy after one recovery restart.
     """
-    if isinstance(source, DevenvColima):
-        subprocess.run(["devenv", "colima", "start"], check=True)
-        return
-
     console = Console()
-    mise = source.mise
-    if _colima_running(mise):
-        if _colima_healthy(mise):
-            _mise_exec(mise, "docker", "context", "use", "colima")
+    if _colima_running(tools):
+        if _colima_healthy(tools, offline):
+            _run(tools, tools.docker, "context", "use", "colima")
             return
         console.info("colima seems unhealthy, stopping it before a restart")
-        _mise_exec(mise, "colima", "stop", "--force")
+        _run(tools, tools.colima, "stop", "--force")
 
-    _start_default_vm(mise)
-    if _colima_healthy(mise):
+    _start_default_vm(tools)
+    if _colima_healthy(tools, offline):
         return
 
     console.info("colima seems unhealthy, attempting one recovery restart")
-    _mise_exec(mise, "colima", "stop", "--force")
-    _start_default_vm(mise)
-    if not _colima_healthy(mise):
+    _run(tools, tools.colima, "stop", "--force")
+    _start_default_vm(tools)
+    if not _colima_healthy(tools, offline):
         raise ColimaUnhealthyError
 
 
-def _mise_resolving_colima() -> str | None:
-    mise = shutil.which("mise")
-    if mise is not None:
-        result = subprocess.run(
-            [mise, "which", "colima"], capture_output=True, text=True
-        )
-        if result.returncode == 0:
-            return mise
-    # A mise shim is a link to the mise executable.
-    colima = shutil.which("colima")
-    if colima is not None:
-        target = os.path.realpath(colima)
-        if os.path.basename(target) == "mise":
-            return target
-    return None
-
-
-def _start_default_vm(mise: str) -> None:
-    if _default_vm_exists(mise):
-        # colima start saves its flags to the VM's config, so flags would
-        # overwrite settings changed since, such as with colima start --edit.
-        _mise_exec(mise, "colima", "start", "--verbose")
-    else:
-        _mise_exec(mise, "colima", "start", "--verbose", *_new_vm_args())
-    _mise_exec(mise, "docker", "context", "use", "colima")
-
-
-def _default_vm_exists(mise: str) -> bool:
-    result = subprocess.run(
-        [mise, "exec", "--", "colima", "list", "--json"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    for line in result.stdout.splitlines():
-        instance: object = json.loads(line)
-        if not isinstance(instance, dict):
-            raise ValueError(f"Unexpected `colima list --json` output: {line}")
-        if instance.get("name") == "default":
-            return True
-    return False
-
-
-def _colima_running(mise: str) -> bool:
-    result = subprocess.run(
-        [mise, "exec", "--", "colima", "status"], capture_output=True, text=True
-    )
-    return result.returncode == 0
-
-
-def _colima_healthy(mise: str) -> bool:
-    docker = (mise, "exec", "--", "docker")
-    result = subprocess.run(
-        [*docker, "--context=colima", "version"],
-        capture_output=True,
-        text=True,
-    )
-    return result.returncode == 0 and container_reaches_host(docker)
-
-
-def container_reaches_host(docker: Sequence[str]) -> bool:
-    """Return whether a container in colima's Docker can open a TCP connection to the host.
+def probe_host(tools: ColimaTools, offline: bool) -> HostProbe:
+    """Check that a container in colima's Docker opens a TCP connection to the host.
 
     Ported from getsentry/devenv's check_docker_to_host_connectivity, which
-    devenv's colima start runs. `docker` is the command that runs docker.
+    devenv's colima start runs.
     """
+    console = Console()
+    docker = (tools.docker, "--context=colima")
+    if offline:
+        console.warning("Skipping colima's host connectivity check while offline")
+        return HostProbe.NOT_RUN
+    image_present = (
+        subprocess.run(
+            [*docker, "image", "inspect", _HOST_CHECK_IMAGE],
+            capture_output=True,
+            env=tools.env(),
+        ).returncode
+        == 0
+    )
+    if not image_present:
+        pull = subprocess.run(
+            [*docker, "pull", _HOST_CHECK_IMAGE],
+            capture_output=True,
+            text=True,
+            env=tools.env(),
+        )
+        if pull.returncode != 0:
+            console.warning(
+                f"Skipping colima's host connectivity check: could not pull "
+                f"{_HOST_CHECK_IMAGE}: {pull.stderr.strip()}"
+            )
+            return HostProbe.NOT_RUN
+
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(_ACCEPT_POLL_SECONDS)
         port = server.getsockname()[1]
@@ -155,10 +137,9 @@ def container_reaches_host(docker: Sequence[str]) -> bool:
             result = subprocess.run(
                 [
                     *docker,
-                    # Pinned so the result does not depend on the current context.
-                    "--context=colima",
                     "run",
                     "--rm",
+                    "--pull=never",
                     "--add-host=host.docker.internal:host-gateway",
                     _HOST_CHECK_IMAGE,
                     "/bin/sh",
@@ -167,11 +148,20 @@ def container_reaches_host(docker: Sequence[str]) -> bool:
                 ],
                 capture_output=True,
                 text=True,
+                env=tools.env(),
             )
         finally:
             done.set()
             listener.join()
-    return result.returncode == 0
+    if result.returncode == 0:
+        return HostProbe.REACHED
+    if result.returncode in _DOCKER_RUN_FAILURE_CODES:
+        console.warning(
+            "Skipping colima's host connectivity check: the check container did "
+            f"not run: {result.stderr.strip()}"
+        )
+        return HostProbe.NOT_RUN
+    return HostProbe.UNREACHABLE
 
 
 def _accept_until(server: socket.socket, done: threading.Event) -> None:
@@ -181,6 +171,52 @@ def _accept_until(server: socket.socket, done: threading.Event) -> None:
         except TimeoutError:
             continue
         conn.close()
+
+
+def _start_default_vm(tools: ColimaTools) -> None:
+    if _default_vm_exists(tools):
+        # colima start saves its flags to the VM's config, so flags would
+        # overwrite settings changed since, such as with colima start --edit.
+        _run(tools, tools.colima, "start", "--verbose")
+    else:
+        _run(tools, tools.colima, "start", "--verbose", *_new_vm_args())
+    _run(tools, tools.docker, "context", "use", "colima")
+
+
+def _default_vm_exists(tools: ColimaTools) -> bool:
+    result = subprocess.run(
+        [tools.colima, "list", "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=tools.env(),
+    )
+    for line in result.stdout.splitlines():
+        instance: object = json.loads(line)
+        if not isinstance(instance, dict):
+            raise ValueError(f"Unexpected `colima list --json` output: {line}")
+        if instance.get("name") == "default":
+            return True
+    return False
+
+
+def _colima_running(tools: ColimaTools) -> bool:
+    result = subprocess.run(
+        [tools.colima, "status"], capture_output=True, text=True, env=tools.env()
+    )
+    return result.returncode == 0
+
+
+def _colima_healthy(tools: ColimaTools, offline: bool) -> bool:
+    result = subprocess.run(
+        [tools.docker, "--context=colima", "version"],
+        capture_output=True,
+        text=True,
+        env=tools.env(),
+    )
+    if result.returncode != 0:
+        return False
+    return probe_host(tools, offline) is not HostProbe.UNREACHABLE
 
 
 def _new_vm_args() -> list[str]:
@@ -207,5 +243,5 @@ def _new_vm_args() -> list[str]:
     ]
 
 
-def _mise_exec(mise: str, *command: str) -> None:
-    subprocess.run([mise, "exec", "--", *command], check=True)
+def _run(tools: ColimaTools, *command: str) -> None:
+    subprocess.run(command, check=True, env=tools.env())

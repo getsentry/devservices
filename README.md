@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Docker must be running. If it is not, `devservices` starts colima: the colima that mise installs, such as the one getsentry/setup installs, or else devenv's colima. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
+- Docker must be running. If it is not, `devservices` starts colima with the `colima`, `limactl`, and `docker` on `PATH`, such as the ones getsentry/setup installs. Tools that are not on `PATH` come from devenv's `~/.local/share/sentry-devenv/bin`. When the Docker context is `colima`, `devservices up` also checks that colima responds and that its containers reach the host, and restarts colima once if they do not. If Docker Compose is missing or older than 2.29.7, `devservices` downloads a newer Compose into your Docker CLI plugins directory.
 - Run `devservices` in the repository of the service. `devservices up` and `devservices toggle` record that repository, so later commands can name the service from anywhere. A service that devservices has not recorded is found only from its own repository.
 
 ## Install

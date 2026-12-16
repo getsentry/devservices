@@ -38,6 +38,8 @@ def deterministic_github_auth(
         return
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
-    monkeypatch.setattr("devservices.utils.github.shutil.which", lambda _: None)
+    monkeypatch.setattr(
+        "devservices.utils.github.shutil.which", lambda *_args, **_kwargs: None
+    )
     # Treat the warning as already emitted so unauthenticated fetches stay quiet.
     monkeypatch.setattr("devservices.utils.github._auth_warned", True)

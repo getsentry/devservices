@@ -23,10 +23,10 @@ from devservices.utils.docker import ContainerHealth
 from devservices.utils.docker import HealthCheckEntry
 from devservices.utils.docker_compose import DockerComposeCommand
 from devservices.utils.services import Service
-from devservices.utils.state import State
 from devservices.utils.state import StateTables
 from testing.utils import create_config_file
 from testing.utils import create_mock_git_repo
+from testing.utils import record_service_repo
 
 
 @mock.patch("devservices.commands.logs.get_docker_compose_commands_to_run")
@@ -224,7 +224,7 @@ def test_logs_config_error(
         # Create an invalid config file
         test_service_repo_path = tmp_path / "code" / "test-service"
         create_mock_git_repo("invalid_repo", test_service_repo_path)
-        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        record_service_repo("test-service", str(test_service_repo_path))
         os.chdir(tmp_path)
 
         args = Namespace(service_name="test-service")
@@ -287,7 +287,7 @@ def test_logs_dependency_error(
             },
         }
         create_config_file(test_service_repo_path, config)
-        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        record_service_repo("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -342,7 +342,7 @@ def test_logs_docker_compose_error(
             },
         }
         create_config_file(test_service_repo_path, config)
-        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        record_service_repo("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -409,7 +409,7 @@ def test_logs_with_supervisor_dependencies(
             },
         }
         create_config_file(test_service_repo_path, config)
-        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        record_service_repo("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
@@ -594,7 +594,7 @@ def test_logs_with_active_modes(
             },
         }
         create_config_file(test_service_repo_path, config)
-        State().update_service_repo_path("test-service", str(test_service_repo_path))
+        record_service_repo("test-service", str(test_service_repo_path))
 
         args = Namespace(service_name="test-service")
         mock_get_service_entries.return_value = ["test-service"]
