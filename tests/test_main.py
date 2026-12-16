@@ -144,3 +144,36 @@ def test_json_output_is_one_document_on_stdout(tmp_path: Path, argv: list[str]) 
 
     assert run.returncode == 0
     assert isinstance(json.loads(run.stdout), dict)
+
+
+@pytest.mark.parametrize("json_flag", [[], ["--json"]])
+def test_list_dependencies_reports_dependency_cycle(
+    tmp_path: Path, json_flag: list[str]
+) -> None:
+    cache_dir = (
+        tmp_path
+        / ".cache"
+        / "sentry-devservices"
+        / "dependencies"
+        / DEPENDENCY_CONFIG_VERSION
+    )
+    create_config_file(
+        tmp_path / "work", remote_dependency_config("service-a", "service-b")
+    )
+    create_config_file(
+        cache_dir / "service-b", remote_dependency_config("service-b", "service-a")
+    )
+    create_config_file(
+        cache_dir / "service-a", remote_dependency_config("service-a", "service-b")
+    )
+
+    run = run_devservices(tmp_path, "list-dependencies", *json_flag)
+
+    assert run.returncode == 1
+    error_output = run.stderr if json_flag else run.stdout
+    assert (
+        "Dependency cycle detected: service-a -> service-b -> service-a" in error_output
+    )
+    assert "Traceback" not in run.stderr
+    if json_flag:
+        assert run.stdout == ""

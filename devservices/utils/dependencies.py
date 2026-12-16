@@ -136,7 +136,7 @@ def _node_sort_key(node: DependencyNode) -> tuple[str, str]:
     return (node.name, node.dependency_type.value)
 
 
-def _raise_if_cycle(ancestors: tuple[str, ...], service_name: str) -> None:
+def raise_if_dependency_cycle(ancestors: tuple[str, ...], service_name: str) -> None:
     """Raise DependencyCycleError if service_name already depends on itself through ancestors."""
     if service_name in ancestors:
         raise DependencyCycleError(
@@ -333,7 +333,7 @@ def _get_installed_remote_dependencies(
                 repo_link=remote_config.repo_link,
                 branch=remote_config.branch,
             ) from e
-        _raise_if_cycle(ancestors, service_config.service_name)
+        raise_if_dependency_cycle(ancestors, service_config.service_name)
         installed_dependencies.add(
             InstalledRemoteDependency(
                 service_name=service_config.service_name,
@@ -440,7 +440,7 @@ def install_dependency(
                 branch=dependency.branch,
             ) from e
 
-    _raise_if_cycle(ancestors, installed_config.service_name)
+    raise_if_dependency_cycle(ancestors, installed_config.service_name)
     active_nested_dependencies = _get_active_nested_dependencies(
         installed_config, dependency.mode
     )
@@ -616,7 +616,7 @@ def construct_dependency_graph(service: Service, modes: list[str]) -> Dependency
     def _construct_dependency_graph(
         service_config: ServiceConfig, modes: list[str], ancestors: tuple[str, ...]
     ) -> None:
-        _raise_if_cycle(ancestors, service_config.service_name)
+        raise_if_dependency_cycle(ancestors, service_config.service_name)
         service_mode_dependencies = set()
         for mode in modes:
             service_mode_dependencies.update(service_config.modes.get(mode, []))
