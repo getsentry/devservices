@@ -20,5 +20,5 @@ Set up with `devenv sync`, or `mise run setup` where mise is installed. It runs 
 - One module per subcommand: [devservices/commands/](devservices/commands/)
 - Config parsing and validation: [devservices/configs/service_config.py](devservices/configs/service_config.py)
 - Paths, versions, and timeouts: [devservices/constants.py](devservices/constants.py)
-- Release: the `Release` workflow in [.github/workflows/release.yml](.github/workflows/release.yml) runs craft with [.craft.yml](.craft.yml). [.github/workflows/build.yml](.github/workflows/build.yml) builds the PyOxidizer binaries.
+- Release: the `Release` workflow in [.github/workflows/release.yml](.github/workflows/release.yml) runs craft with [.craft.yml](.craft.yml). [.github/workflows/build.yml](.github/workflows/build.yml) builds the wheel and sdist that craft publishes.
 - Changes per version: [CHANGELOG.md](CHANGELOG.md)

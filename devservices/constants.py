@@ -47,7 +47,6 @@ DEVSERVICES_RELEASES_URL = (
 
 DOCKER_COMPOSE_DOWNLOAD_URL = "https://github.com/docker/compose/releases/download"
 
-DEVSERVICES_DOWNLOAD_URL = "https://github.com/getsentry/devservices/releases/download"
 BINARY_PERMISSIONS = 0o755
 # Seconds a download may stall (connecting or between reads) before the attempt
 # is abandoned and retried.
