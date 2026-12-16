@@ -25,7 +25,14 @@ class DependencyType(StrEnum):
 # Any installed Docker Compose at or above the minimum is used as is. The install
 # version is only downloaded when Compose is missing or older than the minimum.
 MINIMUM_DOCKER_COMPOSE_VERSION = "2.29.7"
-DOCKER_COMPOSE_INSTALL_VERSION = "5.6.0"
+DOCKER_COMPOSE_INSTALL_VERSION = "5.8.1"
+# SHA-256 of each release asset of DOCKER_COMPOSE_INSTALL_VERSION, from the release's checksums.txt
+DOCKER_COMPOSE_INSTALL_SHA256 = {
+    "docker-compose-darwin-aarch64": "775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81",
+    "docker-compose-darwin-x86_64": "59ddcb7f6a077b2b11b361fca4c62a1de20fd44054ec6c98188c9bb993db4fbb",
+    "docker-compose-linux-aarch64": "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce",
+    "docker-compose-linux-x86_64": "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359",
+}
 DEVSERVICES_DIR_NAME = "devservices"
 CONFIG_FILE_NAME = "config.yml"
 DOCKER_CONFIG_DIR = os.environ.get("DOCKER_CONFIG", os.path.expanduser("~/.docker"))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -12,13 +13,19 @@ from devservices.utils.console import Console
 from devservices.utils.retry import retry
 
 DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 
 
-def download_file(url: str, path: str) -> None:
+def download_file(url: str, path: str) -> str:
+    """Download url to path and return the SHA-256 hex digest of the bytes written."""
+    digest = hashlib.sha256()
     # urlretrieve has no timeout, so a stalled connection would hang forever.
     # The timeout applies to connecting and to each read, not the whole download.
     with urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response, open(path, "wb") as f:
-        shutil.copyfileobj(response, f)
+        while chunk := response.read(DOWNLOAD_CHUNK_SIZE):
+            digest.update(chunk)
+            f.write(chunk)
+    return digest.hexdigest()
 
 
 def install_binary(
@@ -26,6 +33,8 @@ def install_binary(
     exec_path: str,
     version: str,
     url: str,
+    *,
+    sha256: str,
 ) -> None:
     console = Console()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
@@ -33,7 +42,7 @@ def install_binary(
 
         console.info(f"Downloading {binary_name} {version} from {url}...")
         try:
-            retry(
+            digest = retry(
                 lambda: download_file(url, temp_file),
                 retries=DOWNLOAD_ATTEMPTS,
                 delay=1.0,
@@ -46,6 +55,11 @@ def install_binary(
             raise BinaryInstallError(
                 f"Failed to download {binary_name} after {DOWNLOAD_ATTEMPTS} attempts: {e}"
             ) from e
+
+        if digest != sha256:
+            raise BinaryInstallError(
+                f"Checksum mismatch for {binary_name} {version}: expected sha256 {sha256}, got {digest}"
+            )
 
         try:
             os.chmod(temp_file, BINARY_PERMISSIONS)

@@ -18,6 +18,7 @@ from devservices.configs.service_config import load_service_config_from_file
 from devservices.constants import CONFIG_FILE_NAME
 from devservices.constants import DEVSERVICES_DIR_NAME
 from devservices.constants import DOCKER_COMPOSE_DOWNLOAD_URL
+from devservices.constants import DOCKER_COMPOSE_INSTALL_SHA256
 from devservices.constants import DOCKER_COMPOSE_INSTALL_VERSION
 from devservices.constants import DOCKER_USER_PLUGIN_DIR
 from devservices.constants import LOGGER_NAME
@@ -77,6 +78,7 @@ def install_docker_compose() -> None:
             destination,
             DOCKER_COMPOSE_INSTALL_VERSION,
             url,
+            sha256=DOCKER_COMPOSE_INSTALL_SHA256[binary_name_with_extension],
         )
     except BinaryInstallError as e:
         raise DockerComposeInstallationError(f"Failed to install Docker Compose: {e}")
