@@ -29,6 +29,11 @@ from devservices.utils.docker_compose import install_docker_compose
 from devservices.utils.services import Service
 from testing.utils import create_mock_git_repo
 
+DARWIN_AARCH64_SHA256 = (
+    "775ddf9cfad37b21a29dd83707481d3806c2a83ed2139bc5f19543857d341d81"
+)
+LINUX_X86_64_SHA256 = "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
+
 
 def mock_docker_compose_config_services(
     services_by_repo_path: dict[str, str],
@@ -217,7 +222,9 @@ def test_install_docker_compose_binary_install_error(
 
 @mock.patch("platform.system", return_value="Darwin")
 @mock.patch("platform.machine", return_value="arm64")
-@mock.patch("devservices.utils.install_binary.download_file")
+@mock.patch(
+    "devservices.utils.install_binary.download_file", return_value=DARWIN_AARCH64_SHA256
+)
 @mock.patch("devservices.utils.install_binary.os.chmod")
 @mock.patch("devservices.utils.install_binary.shutil.move")
 @mock.patch(
@@ -247,12 +254,14 @@ def test_install_docker_compose_compose_verification_error(
 @mock.patch("devservices.utils.install_binary.tempfile.TemporaryDirectory")
 @mock.patch("platform.system", return_value="Darwin")
 @mock.patch("platform.machine", return_value="arm64")
-@mock.patch("devservices.utils.install_binary.download_file")
+@mock.patch(
+    "devservices.utils.install_binary.download_file", return_value=DARWIN_AARCH64_SHA256
+)
 @mock.patch("devservices.utils.install_binary.os.chmod")
 @mock.patch("devservices.utils.install_binary.shutil.move")
 @mock.patch(
     "devservices.utils.docker_compose.get_docker_compose_version",
-    return_value="5.6.0\n",
+    return_value="5.8.1\n",
 )
 def test_install_docker_compose_macos_arm64(
     mock_get_docker_compose_version: mock.Mock,
@@ -266,7 +275,7 @@ def test_install_docker_compose_macos_arm64(
     mock_tempdir.return_value.__enter__.return_value = "tempdir"
     install_docker_compose()
     mock_download_file.assert_called_once_with(
-        "https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-darwin-aarch64",
+        "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-aarch64",
         "tempdir/docker-compose",
     )
     mock_chmod.assert_called_once_with("tempdir/docker-compose", 0o755)
@@ -280,12 +289,14 @@ def test_install_docker_compose_macos_arm64(
 @mock.patch("devservices.utils.install_binary.tempfile.TemporaryDirectory")
 @mock.patch("platform.system", return_value="Linux")
 @mock.patch("platform.machine", return_value="x86_64")
-@mock.patch("devservices.utils.install_binary.download_file")
+@mock.patch(
+    "devservices.utils.install_binary.download_file", return_value=LINUX_X86_64_SHA256
+)
 @mock.patch("devservices.utils.install_binary.os.chmod")
 @mock.patch("devservices.utils.install_binary.shutil.move")
 @mock.patch(
     "devservices.utils.docker_compose.get_docker_compose_version",
-    return_value="5.6.0\n",
+    return_value="5.8.1\n",
 )
 def test_install_docker_compose_linux_x86(
     mock_get_docker_compose_version: mock.Mock,
@@ -299,7 +310,7 @@ def test_install_docker_compose_linux_x86(
     mock_tempdir.return_value.__enter__.return_value = "tempdir"
     install_docker_compose()
     mock_download_file.assert_called_once_with(
-        "https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-linux-x86_64",
+        "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64",
         "tempdir/docker-compose",
     )
     mock_chmod.assert_called_once_with("tempdir/docker-compose", 0o755)
@@ -313,12 +324,14 @@ def test_install_docker_compose_linux_x86(
 @mock.patch("devservices.utils.install_binary.tempfile.TemporaryDirectory")
 @mock.patch("platform.system", return_value="Darwin")
 @mock.patch("platform.machine", return_value="arm64")
-@mock.patch("devservices.utils.install_binary.download_file")
+@mock.patch(
+    "devservices.utils.install_binary.download_file", return_value=DARWIN_AARCH64_SHA256
+)
 @mock.patch("devservices.utils.install_binary.os.chmod")
 @mock.patch("devservices.utils.install_binary.shutil.move")
 @mock.patch(
     "devservices.utils.docker_compose.get_docker_compose_version",
-    return_value="5.6.0\n",
+    return_value="5.8.1\n",
 )
 def test_install_docker_compose_custom_docker_config_dir(
     mock_get_docker_compose_version: mock.Mock,
@@ -336,7 +349,7 @@ def test_install_docker_compose_custom_docker_config_dir(
     ):
         install_docker_compose()
     mock_download_file.assert_called_once_with(
-        "https://github.com/docker/compose/releases/download/v5.6.0/docker-compose-darwin-aarch64",
+        "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-darwin-aarch64",
         "tempdir/docker-compose",
     )
     mock_chmod.assert_called_once_with("tempdir/docker-compose", 0o755)
