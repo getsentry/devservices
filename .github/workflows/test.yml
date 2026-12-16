@@ -23,7 +23,7 @@ jobs:
       contents: read
     strategy:
       matrix:
-          python-version: ["3.11.18", "3.13.18"]
+          python-version: ["3.13.18"]
     steps:
       - name: Configure git
         run: |

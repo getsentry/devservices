@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "devservices"
 version = "1.6.0"
-# 3.11 is for internal pypi compat. CI tests 3.11 and 3.13.
+# 3.11 is just for internal pypi compat
+# but we test/support on 3.13
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml",
