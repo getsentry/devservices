@@ -114,6 +114,21 @@ class DependencyError(Exception):
         return message
 
 
+class GitHubTokenRejectedError(Exception):
+    """Raised when GitHub rejects the token and the download without a token also fails."""
+
+    def __init__(self, status: int, reason: str):
+        self.status = status
+        self.reason = reason
+
+    def __str__(self) -> str:
+        return (
+            "GitHub rejected the token from GITHUB_TOKEN, GH_TOKEN, or `gh auth token` "
+            f"(HTTP 401), and the download without a token failed (HTTP {self.status}: "
+            f"{self.reason}). Fix or unset GITHUB_TOKEN and GH_TOKEN, or run `gh auth login`."
+        )
+
+
 class InvalidDependencyConfigError(DependencyError):
     """Raised when a dependency's config is invalid."""
 

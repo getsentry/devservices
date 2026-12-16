@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from devservices.commands.down import _bring_down_dependency
 from devservices.commands.down import _get_dependent_service
 from devservices.commands.down import bring_down_supervisor_programs
 from devservices.commands.down import down
@@ -26,6 +27,7 @@ from devservices.utils.services import Service
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
+from testing.utils import compose_project_lock_is_held
 from testing.utils import create_config_file
 from testing.utils import make_zip_bytes
 from testing.utils import record_service_repo
@@ -1500,3 +1502,22 @@ def test_get_dependent_service_keeps_service_used_by_unresolved_service(
     assert "unresolved is running, but devservices does not know its repository" in (
         capsys.readouterr().out
     )
+
+
+def test_bring_down_dependency_holds_the_compose_project_lock() -> None:
+    cmd = DockerComposeCommand(
+        full_command=["docker", "compose", "-p", "objectstore", "stop"],
+        project_name="objectstore",
+        config_path="/config.yml",
+        services=["objectstore"],
+    )
+    lock_held_during_command = []
+
+    def run_cmd(*_args: object, **_kwargs: object) -> None:
+        lock_held_during_command.append(compose_project_lock_is_held("objectstore"))
+
+    with mock.patch("devservices.commands.down.run_cmd", side_effect=run_cmd):
+        _bring_down_dependency(cmd, {}, mock.Mock())
+
+    assert lock_held_during_command == [True]
+    assert not compose_project_lock_is_held("objectstore")

@@ -31,6 +31,7 @@ from devservices.exceptions import ConfigValidationError
 from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
+from devservices.exceptions import GitHubTokenRejectedError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
 from devservices.utils import github
@@ -508,15 +509,10 @@ def _fetch_dependency(
 
     zip_url = github.zipball_url(repo_path, dependency.branch)
 
-    def _download() -> bytes:
-        req = github.build_api_request(zip_url)
-        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as response:
-            return bytes(response.read())
-
     try:
         zip_data = io.BytesIO(
             retry(
-                _download,
+                lambda: github.download(zip_url, DOWNLOAD_TIMEOUT),
                 retries=5,
                 delay=1.0,
                 backoff=2.0,
@@ -524,7 +520,7 @@ def _fetch_dependency(
                 should_retry=_is_retryable_download_error,
             )
         )
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, GitHubTokenRejectedError) as e:
         raise DependencyError(
             repo_name=dependency.repo_name,
             repo_link=dependency.repo_link,

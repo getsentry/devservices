@@ -31,6 +31,7 @@ from devservices.utils.dependencies import construct_dependency_graph
 from devservices.utils.dependencies import get_non_shared_remote_dependencies
 from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.docker_compose import DockerComposeCommand
+from devservices.utils.docker_compose import compose_project_lock
 from devservices.utils.docker_compose import get_docker_compose_commands_to_run
 from devservices.utils.docker_compose import run_cmd
 from devservices.utils.services import Service
@@ -319,7 +320,8 @@ def _bring_down_dependency(
     # TODO: Get rid of these constants, we need a smarter way to determine the containers being brought down
     for dependency in cmd.services:
         status.info(f"Stopping {dependency}")
-    return run_cmd(cmd.full_command, current_env)
+    with compose_project_lock(cmd.project_name):
+        return run_cmd(cmd.full_command, current_env)
 
 
 def _stop_supervisor_program(

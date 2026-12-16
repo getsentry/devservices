@@ -21,6 +21,7 @@ from devservices.constants import DependencyType
 from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
+from devservices.exceptions import GitHubTokenRejectedError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
 from devservices.utils.dependencies import DependencyGraph
@@ -201,6 +202,82 @@ def test_fetch_dependency_server_error_exhausts_retries(tmp_path: Path) -> None:
         "DependencyError: test-repo (https://github.com/getsentry/test-repo) on main "
         "(HTTPError: HTTP Error 500: Internal Server Error)"
     )
+
+
+def test_fetch_dependency_retries_rejected_token_without_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "expired-token")
+    monkeypatch.setattr("devservices.utils.github._invalid_token_warned", False)
+    dep = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    dest = str(tmp_path / "dest")
+    with mock.patch(
+        "devservices.utils.dependencies.urllib.request.urlopen",
+        side_effect=[
+            _http_error(401, "Unauthorized"),
+            _make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
+        ],
+    ) as mock_urlopen:
+        _fetch_dependency(dep, dest)
+
+    first_request, retry_request = (c.args[0] for c in mock_urlopen.call_args_list)
+    assert first_request.has_header("Authorization")
+    assert not retry_request.has_header("Authorization")
+    assert (Path(dest) / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
+    assert "GitHub rejected the token" in capsys.readouterr().out
+
+
+def test_fetch_dependency_reports_rejected_token_when_retry_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "expired-token")
+    dep = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    with (
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=[
+                _http_error(401, "Unauthorized"),
+                _http_error(404, "Not Found"),
+            ],
+        ) as mock_urlopen,
+        pytest.raises(DependencyError) as exc_info,
+    ):
+        _fetch_dependency(dep, str(tmp_path / "dest"))
+
+    assert mock_urlopen.call_count == 2
+    assert isinstance(exc_info.value.__cause__, GitHubTokenRejectedError)
+    assert exc_info.value.__cause__.status == 404
+
+
+def test_fetch_dependency_unauthorized_without_token_not_retried(
+    tmp_path: Path,
+) -> None:
+    dep = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    with (
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=_http_error(401, "Unauthorized"),
+        ) as mock_urlopen,
+        pytest.raises(DependencyError) as exc_info,
+    ):
+        _fetch_dependency(dep, str(tmp_path / "dest"))
+
+    mock_urlopen.assert_called_once()
+    assert isinstance(exc_info.value.__cause__, urllib.error.HTTPError)
 
 
 def test_fetch_dependency_read_error(tmp_path: Path) -> None:
