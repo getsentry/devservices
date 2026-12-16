@@ -188,3 +188,18 @@ def test_find_matching_service_not_found_with_local_services(
         )
 
         mock_get_local_services.assert_called_once_with(str(mock_code_root))
+
+
+def test_find_matching_service_without_devenv_config(tmp_path: Path) -> None:
+    create_mock_git_repo("basic_repo", tmp_path / "code" / "basic")
+    with (
+        mock.patch(
+            "devservices.utils.dependencies.DEVSERVICES_DEPENDENCIES_CACHE_DIR",
+            str(tmp_path / "dependency-dir"),
+        ),
+        mock.patch("devservices.utils.devenv.home", str(tmp_path)),
+    ):
+        service = find_matching_service("basic")
+        with pytest.raises(ServiceNotFoundError):
+            find_matching_service("missing")
+    assert service.repo_path == str(tmp_path / "code" / "basic")

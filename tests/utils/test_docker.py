@@ -85,6 +85,24 @@ def test_check_docker_daemon_running_without_colima(
     assert "mise" in out and "devenv" in out
 
 
+@mock.patch("devservices.utils.colima.shutil.which", return_value=None)
+@mock.patch("subprocess.run")
+def test_check_docker_daemon_running_without_mise_or_devenv(
+    mock_run: mock.Mock, _mock_which: mock.Mock
+) -> None:
+    def run(args: list[str], **_kwargs: object) -> None:
+        if args == ["docker", "info"]:
+            raise subprocess.CalledProcessError(1, args)
+        raise FileNotFoundError(args[0])
+
+    mock_run.side_effect = run
+    with pytest.raises(DockerDaemonNotRunningError):
+        check_docker_daemon_running()
+    mock_run.assert_called_once_with(
+        ["docker", "info"], capture_output=True, text=True, check=True
+    )
+
+
 @mock.patch("subprocess.run")
 def test_check_docker_daemon_running(mock_run: mock.Mock) -> None:
     check_docker_daemon_running()
