@@ -1179,3 +1179,53 @@ def test_status_json_error_goes_to_stderr(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "Service not found" in captured.err
+
+
+def test_build_service_status_reports_container_names_of_remote_dependencies() -> None:
+    sentry = DependencyNode(name="sentry", dependency_type=DependencyType.SERVICE)
+    kafka_service = DependencyNode(name="kafka", dependency_type=DependencyType.SERVICE)
+    kafka_container = DependencyNode(
+        name="kafka", dependency_type=DependencyType.COMPOSE
+    )
+    dependency_graph = DependencyGraph()
+    dependency_graph.add_edge(sentry, kafka_service)
+    dependency_graph.add_edge(kafka_service, kafka_container)
+    docker_compose_service_to_status: dict[str, ServiceStatusOutput] = {
+        "kafka": {
+            "Service": "kafka",
+            "State": "running",
+            "Health": "healthy",
+            "Name": "kafka-kafka-1",
+            "RunningFor": "1 hour ago",
+            "Publishers": [],
+        },
+    }
+
+    service_status = build_service_status(
+        "sentry",
+        {},
+        dependency_graph,
+        docker_compose_service_to_status,
+        runtime=ServiceRuntime.LOCAL,
+        status=ServiceState.STARTED,
+    )
+
+    assert service_status["dependencies"] == [
+        {
+            "name": "kafka",
+            "type": "service",
+            "runtime": ServiceRuntime.CONTAINERIZED,
+            "status": None,
+            "dependencies": [
+                {
+                    "name": "kafka",
+                    "type": "container",
+                    "container_name": "kafka-kafka-1",
+                    "status": "running",
+                    "health": "healthy",
+                    "running_for": "1 hour ago",
+                    "ports": [],
+                }
+            ],
+        }
+    ]

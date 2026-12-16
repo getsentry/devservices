@@ -48,6 +48,8 @@ The global `-c <path>` flag (`--config`) loads a config file from another path. 
 
 Every key in a document is always present. A value that devservices does not know is `null`.
 
+`list-dependencies --json` uses the dependency types of the config, and `status --json` names what runs. A `compose` dependency is a `container` node in `status --json`, and a `supervisor` dependency is a `process` node. `service` means the same in both.
+
 ### `devservices status --json`
 
 The document is the status tree of the service. Each node has a `type`:
@@ -130,6 +132,17 @@ The document is the status tree of the service. Each node has a `type`:
   ]
 }
 ```
+
+## Containers
+
+`devservices status` prints the container name of each Docker Compose dependency, including the dependencies of remote services such as `kafka`. `devservices status --json` reports it as `container_name`. To list the container names of a running service:
+
+```sh
+devservices status <service-name> --json | jq -r '.. | objects | select(.type == "container") | .container_name // empty'
+```
+
+- `devservices reset <compose-service>`, such as `devservices reset kafka`, brings down the running services that use the Compose service, then removes its containers and volumes.
+- devservices has no command that stops one dependency. Running services can share a dependency, and `devservices down` stops a shared dependency only after no other running service uses it. To stop a container anyway, run `docker stop <container-name>`. Running services that use it cannot reach it until `devservices up` starts it again.
 
 ## Environment variables
 
