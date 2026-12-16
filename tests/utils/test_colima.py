@@ -13,10 +13,12 @@ import pytest
 
 from devservices.exceptions import ColimaUnhealthyError
 from devservices.utils.colima import ColimaTools
+from devservices.utils.colima import DevenvColima
 from devservices.utils.colima import HostProbe
-from devservices.utils.colima import find_colima_tools
+from devservices.utils.colima import find_colima
 from devservices.utils.colima import probe_host
 from devservices.utils.colima import start_colima
+from devservices.utils.docker import check_docker_daemon_running
 
 # tests/conftest.py replaces shutil.which during each test.
 REAL_WHICH = shutil.which
@@ -99,44 +101,77 @@ def _executables(directory: Path, *names: str) -> dict[str, str]:
     return paths
 
 
+DEVENV_BIN = ".local/share/sentry-devenv/bin"
+
+
 @pytest.mark.usefixtures("real_which")
-def test_find_colima_tools_on_path(
+def test_find_colima_on_path_with_devenv_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
     on_path = _executables(tmp_path / "bin", "colima", "limactl", "docker")
-    _executables(
-        tmp_path / "home/.local/share/sentry-devenv/bin", "colima", "limactl", "docker"
+    _executables(home / DEVENV_BIN, "devenv", "colima", "limactl", "docker")
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([str(tmp_path / "bin"), str(home / DEVENV_BIN)])
     )
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    assert find_colima_tools() == ColimaTools(**on_path)
+    assert find_colima() == ColimaTools(**on_path)
 
 
 @pytest.mark.usefixtures("real_which")
-def test_find_colima_tools_in_devenv_bin(
+def test_find_colima_devenv_bin_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    on_path = _executables(tmp_path / "bin", "colima")
-    devenv = _executables(
-        tmp_path / "home/.local/share/sentry-devenv/bin", "colima", "limactl", "docker"
-    )
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    devenv = _executables(home / DEVENV_BIN, "devenv", "colima", "limactl", "docker")
+    _executables(tmp_path / "bin", "colima")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    assert find_colima_tools() == ColimaTools(
-        colima=on_path["colima"], limactl=devenv["limactl"], docker=devenv["docker"]
-    )
+    assert find_colima() == DevenvColima(devenv["devenv"])
+
+
+@pytest.mark.usefixtures("real_which")
+def test_find_colima_devenv_bin_on_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    devenv = _executables(home / DEVENV_BIN, "devenv", "colima", "limactl", "docker")
+    monkeypatch.setenv("PATH", str(home / DEVENV_BIN))
+    assert find_colima() == DevenvColima(devenv["devenv"])
+
+
+@pytest.mark.usefixtures("real_which")
+def test_find_colima_devenv_tools_without_devenv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    tools = _executables(home / DEVENV_BIN, "colima", "limactl", "docker")
+    monkeypatch.setenv("PATH", str(home / DEVENV_BIN))
+    assert find_colima() == ColimaTools(**tools)
 
 
 @pytest.mark.usefixtures("real_which")
 @pytest.mark.parametrize("missing", ["colima", "limactl", "docker"])
-def test_find_colima_tools_missing(
+def test_find_colima_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     names = [name for name in ("colima", "limactl", "docker") if name != missing]
     _executables(tmp_path / "bin", *names)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    assert find_colima_tools() is None
+    assert find_colima() is None
+
+
+def test_devenv_colima_env_puts_devenv_bin_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert DevenvColima("/d/devenv").env()["PATH"] == os.pathsep.join(
+        [str(tmp_path / DEVENV_BIN), "/usr/bin"]
+    )
 
 
 def test_colima_tools_env_puts_tool_dirs_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -417,8 +452,8 @@ def test_start_colima_with_tools_on_a_path_without_mise(
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", str(bin_dir))
     assert shutil.which("mise") is None
-    tools = find_colima_tools()
-    assert tools is not None
+    tools = find_colima()
+    assert isinstance(tools, ColimaTools)
     start_colima(tools)
     assert [call[:3] for call in _logged(log)] == [
         ["colima", "status"],
@@ -427,3 +462,58 @@ def test_start_colima_with_tools_on_a_path_without_mise(
         ["docker", *RUN],
         ["docker", "context", "use"],
     ]
+
+
+FAKE_DEVENV = """\
+import json, os, sys
+with open(LOG, "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "path": os.environ["PATH"]}) + "\\n")
+"""
+
+
+@pytest.mark.usefixtures("real_which")
+def test_docker_down_with_devenv_bin_only_runs_devenv_colima_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    devenv_bin = home / DEVENV_BIN
+    devenv_bin.mkdir(parents=True)
+    log = tmp_path / "devenv-log"
+    devenv = devenv_bin / "devenv"
+    devenv.write_text(f"#!{sys.executable}\nLOG = {str(log)!r}\n" + FAKE_DEVENV)
+    devenv.chmod(0o755)
+    _executables(devenv_bin, "colima", "limactl")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(empty))
+    check_docker_daemon_running()
+    (call,) = [json.loads(line) for line in log.read_text().splitlines()]
+    assert call["argv"] == ["colima", "start"]
+    assert call["path"].split(os.pathsep)[0] == str(devenv_bin)
+
+
+@pytest.mark.usefixtures("real_which")
+def test_docker_down_with_colima_on_path_starts_colima_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    devenv_log = tmp_path / "devenv-log"
+    _fake_tool(home / DEVENV_BIN, "devenv", devenv_log, [])
+    log = tmp_path / "log"
+    bin_dir = tmp_path / "bin"
+    _fake_tool(bin_dir, "colima", log, [])
+    _fake_tool(bin_dir, "limactl", log, [])
+    _fake_tool(bin_dir, "docker", log, [(["info"], 1), (RUN, "connect")])
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    check_docker_daemon_running()
+    assert [call[:3] for call in _logged(log)] == [
+        ["docker", "info"],
+        ["colima", "status"],
+        ["docker", "--context=colima", "version"],
+        ["docker", *INSPECT[:2]],
+        ["docker", *RUN],
+        ["docker", "context", "use"],
+    ]
+    assert _logged(devenv_log) == []
