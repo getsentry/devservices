@@ -218,3 +218,14 @@ def test_list_all_services(
             captured.out
             == f"Services installed locally:\n- example-service\n  modes: ['default']\n  status: started\n  location: {tmp_path / 'code' / 'example-service'}\n"
         )
+
+
+def test_list_services_missing_coderoot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    coderoot = tmp_path / "code"
+    with mock.patch(
+        "devservices.commands.list_services.get_coderoot", return_value=str(coderoot)
+    ):
+        list_services(Namespace(all=True))
+    assert f"Code root {coderoot} does not exist" in capsys.readouterr().out

@@ -7,6 +7,7 @@ from sentry_sdk import logger as sentry_logger
 
 from devservices.configs.service_config import ServiceConfig
 from devservices.configs.service_config import load_service_config_from_file
+from devservices.exceptions import CoderootNotFoundError
 from devservices.exceptions import ConfigNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ConfigValidationError
@@ -28,8 +29,13 @@ def get_local_services(coderoot: str) -> list[Service]:
     """Get a list of services in the coderoot."""
     console = Console()
 
+    try:
+        repos = os.listdir(coderoot)
+    except FileNotFoundError as e:
+        raise CoderootNotFoundError(coderoot) from e
+
     services = []
-    for repo in os.listdir(coderoot):
+    for repo in repos:
         repo_path = os.path.join(coderoot, repo)
         try:
             service_config = load_service_config_from_file(repo_path)

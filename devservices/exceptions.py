@@ -31,6 +31,21 @@ class ConfigParseError(ConfigError):
     pass
 
 
+class CoderootNotFoundError(ConfigError):
+    """Raised when the code root directory does not exist."""
+
+    def __init__(self, coderoot: str) -> None:
+        super().__init__(coderoot)
+        self.coderoot = coderoot
+
+    def __str__(self) -> str:
+        return (
+            f"Code root {self.coderoot} does not exist. Create it "
+            "(getsentry/setup's code-root step creates ~/code), or set coderoot "
+            "in ~/.config/sentry-devenv/config.ini."
+        )
+
+
 class BinaryInstallError(Exception):
     """Raised when a binary cannot be installed."""
 

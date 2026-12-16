@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 
 from devservices.configs.service_config import ServiceConfig
+from devservices.exceptions import CoderootNotFoundError
 from devservices.exceptions import ConfigParseError
 from devservices.exceptions import ServiceNotFoundError
 from devservices.utils.services import Service
@@ -203,3 +204,22 @@ def test_find_matching_service_without_devenv_config(tmp_path: Path) -> None:
         with pytest.raises(ServiceNotFoundError):
             find_matching_service("missing")
     assert service.repo_path == str(tmp_path / "code" / "basic")
+
+
+def test_get_local_services_missing_coderoot(tmp_path: Path) -> None:
+    coderoot = tmp_path / "code"
+    with pytest.raises(CoderootNotFoundError) as excinfo:
+        get_local_services(str(coderoot))
+    assert excinfo.value.coderoot == str(coderoot)
+    assert f"Code root {coderoot} does not exist. Create it" in str(excinfo.value)
+
+
+def test_find_matching_service_without_devenv_config_or_code_dir(
+    tmp_path: Path,
+) -> None:
+    with (
+        mock.patch("devservices.utils.devenv.home", str(tmp_path)),
+        pytest.raises(CoderootNotFoundError) as excinfo,
+    ):
+        find_matching_service("basic")
+    assert excinfo.value.coderoot == str(tmp_path / "code")
