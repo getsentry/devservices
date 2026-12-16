@@ -75,6 +75,12 @@ sys.addaudithook(_block_user_dir_writes)
 
 
 @pytest.fixture(autouse=True)
+def restore_working_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Restore the working directory after each test, because many tests os.chdir into tmp_path."""
+    monkeypatch.chdir(os.getcwd())
+
+
+@pytest.fixture(autouse=True)
 def clear_singleton_instance() -> None:
     State._instance = None
 

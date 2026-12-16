@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -114,3 +115,32 @@ def test_up_reports_dependency_cycle(tmp_path: Path) -> None:
         "Dependency cycle detected: service-b -> service-a -> service-b" in run.stdout
     )
     assert "Traceback" not in run.stderr
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["status", "--json"],
+        ["list-services", "--json"],
+        ["ls", "--json", "--all"],
+        ["list-dependencies", "--json"],
+    ],
+)
+def test_json_output_is_one_document_on_stdout(tmp_path: Path, argv: list[str]) -> None:
+    create_config_file(
+        tmp_path / "work",
+        {
+            "x-sentry-service-config": {
+                "version": 0.1,
+                "service_name": "example-service",
+                "dependencies": {"redis": {"description": "Redis"}},
+                "modes": {"default": ["redis"]},
+            },
+            "services": {"redis": {"image": "redis:6.2.14-alpine"}},
+        },
+    )
+
+    run = run_devservices(tmp_path, *argv)
+
+    assert run.returncode == 0
+    assert isinstance(json.loads(run.stdout), dict)

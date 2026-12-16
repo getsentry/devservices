@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from argparse import Namespace
 from pathlib import Path
@@ -137,3 +138,55 @@ def test_list_dependencies_with_dependencies(
     assert "Dependencies of test-service:" in captured.out
     assert "- redis: Redis" in captured.out
     assert "- postgres: Postgres" in captured.out
+
+
+@mock.patch("devservices.commands.list_dependencies.find_matching_service")
+def test_list_dependencies_json(
+    mock_find_matching_service: mock.Mock,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    mock_find_matching_service.return_value = Service(
+        name="test-service",
+        repo_path=str(tmp_path),
+        config=ServiceConfig(
+            version=0.1,
+            service_name="test-service",
+            dependencies={
+                "redis": Dependency(
+                    description="Redis", dependency_type=DependencyType.COMPOSE
+                ),
+                "worker": Dependency(
+                    description="Worker", dependency_type=DependencyType.SUPERVISOR
+                ),
+            },
+            modes={"default": ["redis", "worker"]},
+        ),
+    )
+
+    list_dependencies(Namespace(service_name="test-service", json=True))
+
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "service": "test-service",
+        "dependencies": [
+            {"name": "redis", "type": "compose", "description": "Redis"},
+            {"name": "worker", "type": "supervisor", "description": "Worker"},
+        ],
+    }
+    assert captured.err == ""
+
+
+def test_list_dependencies_json_no_config_file(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    os.chdir(tmp_path)
+
+    with pytest.raises(SystemExit) as exc_info:
+        list_dependencies(Namespace(service_name=None, json=True))
+
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "No devservices configuration found" in captured.err

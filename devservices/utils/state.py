@@ -21,6 +21,14 @@ class ServiceRuntime(StrEnum):
     CONTAINERIZED = "containerized"
 
 
+class ServiceState(StrEnum):
+    """Whether devservices has started a service standalone."""
+
+    STARTING = "starting"
+    STARTED = "started"
+    STOPPED = "stopped"
+
+
 class StateTables(Enum):
     STARTED_SERVICES = "started_services"
     STARTING_SERVICES = "starting_services"
