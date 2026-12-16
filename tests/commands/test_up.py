@@ -11,6 +11,7 @@ from unittest.mock import call
 import pytest
 
 from devservices import constants
+from devservices.commands.up import _bring_up_dependency
 from devservices.commands.up import add_parser as up_add_parser
 from devservices.commands.up import bring_up_supervisor_programs
 from devservices.commands.up import up
@@ -34,6 +35,7 @@ from devservices.utils.state import ServiceRepo
 from devservices.utils.state import ServiceRuntime
 from devservices.utils.state import State
 from devservices.utils.state import StateTables
+from testing.utils import compose_project_lock_is_held
 from testing.utils import create_config_file
 from testing.utils import make_zip_bytes
 from testing.utils import record_service_repo
@@ -2831,3 +2833,22 @@ def test_up_command_stops_when_colima_stays_unhealthy(
     with pytest.raises(SystemExit):
         args.func(args)
     mock_up.assert_not_called()
+
+
+def test_bring_up_dependency_holds_the_compose_project_lock() -> None:
+    cmd = DockerComposeCommand(
+        full_command=["docker", "compose", "-p", "objectstore", "up"],
+        project_name="objectstore",
+        config_path="/config.yml",
+        services=["objectstore"],
+    )
+    lock_held_during_command = []
+
+    def run_cmd(*_args: object, **_kwargs: object) -> None:
+        lock_held_during_command.append(compose_project_lock_is_held("objectstore"))
+
+    with mock.patch("devservices.commands.up.run_cmd", side_effect=run_cmd):
+        _bring_up_dependency(cmd, {}, mock.Mock())
+
+    assert lock_held_during_command == [True]
+    assert not compose_project_lock_is_held("objectstore")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import json
 import logging
 import os
@@ -9,6 +10,7 @@ import re
 import shlex
 import subprocess
 import time
+from collections.abc import Iterator
 from typing import NamedTuple
 
 from packaging import version
@@ -17,6 +19,7 @@ from sentry_sdk import logger as sentry_logger
 from devservices.configs.service_config import load_service_config_from_file
 from devservices.constants import CONFIG_FILE_NAME
 from devservices.constants import DEVSERVICES_DIR_NAME
+from devservices.constants import DEVSERVICES_LOCAL_DIR
 from devservices.constants import DOCKER_COMPOSE_DOWNLOAD_URL
 from devservices.constants import DOCKER_COMPOSE_INSTALL_SHA256
 from devservices.constants import DOCKER_COMPOSE_INSTALL_VERSION
@@ -30,6 +33,7 @@ from devservices.utils.console import Console
 from devservices.utils.dependencies import InstalledRemoteDependency
 from devservices.utils.docker import ContainerNames
 from devservices.utils.docker import check_docker_daemon_running
+from devservices.utils.file_lock import lock
 from devservices.utils.install_binary import install_binary
 from devservices.utils.services import Service
 
@@ -280,6 +284,19 @@ def get_docker_compose_commands_to_run(
             )
         )
     return docker_compose_commands
+
+
+@contextlib.contextmanager
+def compose_project_lock(project_name: str) -> Iterator[None]:
+    """Let one devservices process at a time change the containers of a compose project.
+
+    Two docker compose commands that recreate the same container at the same
+    time fail with a container name conflict.
+    """
+    lock_dir = os.path.join(DEVSERVICES_LOCAL_DIR, "compose-locks")
+    os.makedirs(lock_dir, exist_ok=True)
+    with lock(os.path.join(lock_dir, f"{project_name}.lock")):
+        yield
 
 
 def run_cmd(

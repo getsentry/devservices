@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import io
 import os
 import shutil
@@ -13,6 +14,7 @@ from unittest import mock
 
 import yaml
 
+from devservices import constants
 from devservices.configs.service_config import default_config_path
 from devservices.constants import DEVSERVICES_DIR_NAME
 from devservices.utils.state import State
@@ -141,3 +143,17 @@ def write_devenv_config(home: Path, coderoot: str | None) -> None:
     config_dir.mkdir(parents=True, exist_ok=True)
     lines = ["[devenv]"] + ([f"coderoot = {coderoot}"] if coderoot is not None else [])
     (config_dir / "config.ini").write_text("\n".join(lines) + "\n")
+
+
+def compose_project_lock_is_held(project_name: str) -> bool:
+    """Whether another open file holds the lock that devservices takes to change a compose project's containers."""
+    path = os.path.join(
+        constants.DEVSERVICES_LOCAL_DIR, "compose-locks", f"{project_name}.lock"
+    )
+    with open(path, "a+") as f:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        return False

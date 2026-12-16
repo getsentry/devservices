@@ -6,14 +6,18 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
+from http import HTTPStatus
 
+from devservices.exceptions import GitHubTokenRejectedError
 from devservices.utils.console import Console
 
 GITHUB_API_ACCEPT = "application/vnd.github+json"
 
 _auth_warning_lock = threading.Lock()
 _auth_warned = False
+_invalid_token_warned = False
 
 
 def parse_repo_path(repo_link: str) -> str:
@@ -50,6 +54,34 @@ def build_api_request(url: str) -> urllib.request.Request:
         # reject or mishandle requests that carry an Authorization header.
         req.add_unredirected_header("Authorization", f"Bearer {token}")
     return req
+
+
+def download(url: str, timeout: float) -> bytes:
+    """Download a GitHub API URL, authenticating when possible.
+
+    When GitHub rejects the token with HTTP 401, download once more without it,
+    because the token can be expired while the repository is public.
+    """
+    request = build_api_request(url)
+    try:
+        return _read(request, timeout)
+    except urllib.error.HTTPError as e:
+        if e.code != HTTPStatus.UNAUTHORIZED or not request.has_header("Authorization"):
+            raise
+        rejected = e
+    try:
+        data = _read(
+            urllib.request.Request(url, headers={"Accept": GITHUB_API_ACCEPT}), timeout
+        )
+    except urllib.error.HTTPError as e:
+        raise GitHubTokenRejectedError(e.code, e.reason) from rejected
+    _warn_invalid_token()
+    return data
+
+
+def _read(request: urllib.request.Request, timeout: float) -> bytes:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return bytes(response.read())
 
 
 # Every dependency fetch needs the token, and `gh auth token` takes ~0.2s
@@ -95,4 +127,18 @@ def _warn_unauthenticated() -> None:
         "Could not authenticate with GitHub; falling back to unauthenticated "
         f"downloads, which are heavily rate-limited. {install_hint} and run "
         "`gh auth login` to authenticate."
+    )
+
+
+def _warn_invalid_token() -> None:
+    global _invalid_token_warned
+    with _auth_warning_lock:
+        if _invalid_token_warned:
+            return
+        _invalid_token_warned = True
+    Console().warning(
+        "GitHub rejected the token from GITHUB_TOKEN, GH_TOKEN, or `gh auth token` "
+        "(HTTP 401), so devservices downloaded without it. Unauthenticated downloads "
+        "are heavily rate-limited. Fix or unset GITHUB_TOKEN and GH_TOKEN, or run "
+        "`gh auth login`."
     )

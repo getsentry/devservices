@@ -38,6 +38,7 @@ from devservices.utils.dependencies import install_and_verify_dependencies
 from devservices.utils.docker import check_all_containers_healthy
 from devservices.utils.docker import check_colima_health
 from devservices.utils.docker_compose import DockerComposeCommand
+from devservices.utils.docker_compose import compose_project_lock
 from devservices.utils.docker_compose import create_docker_compose_command
 from devservices.utils.docker_compose import get_container_names_for_project
 from devservices.utils.docker_compose import get_docker_compose_commands_to_run
@@ -355,7 +356,8 @@ def _bring_up_dependency(
         span.set_attribute("services", cmd.services)
         for dependency in cmd.services:
             status.info(f"Starting {dependency}")
-        run_cmd(cmd.full_command, current_env)
+        with compose_project_lock(cmd.project_name):
+            run_cmd(cmd.full_command, current_env)
 
 
 def bring_up_docker_compose_services(

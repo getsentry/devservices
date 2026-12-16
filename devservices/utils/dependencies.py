@@ -31,6 +31,7 @@ from devservices.exceptions import ConfigValidationError
 from devservices.exceptions import DependencyCycleError
 from devservices.exceptions import DependencyError
 from devservices.exceptions import DependencyNotInstalledError
+from devservices.exceptions import GitHubTokenRejectedError
 from devservices.exceptions import InvalidDependencyConfigError
 from devservices.exceptions import ModeDoesNotExistError
 from devservices.utils import github
@@ -481,8 +482,12 @@ def _is_retryable_download_error(e: BaseException) -> bool:
     # GitHub's API intermittently returns 5xx (and 429 when throttled). Those
     # are worth retrying; other HTTP errors (404, 401, 403) won't fix themselves.
     if isinstance(e, urllib.error.HTTPError):
-        return e.code >= 500 or e.code == 429
-    return True
+        status = e.code
+    elif isinstance(e, GitHubTokenRejectedError):
+        status = e.status
+    else:
+        return True
+    return status >= 500 or status == 429
 
 
 def _fetch_dependency(
@@ -508,23 +513,18 @@ def _fetch_dependency(
 
     zip_url = github.zipball_url(repo_path, dependency.branch)
 
-    def _download() -> bytes:
-        req = github.build_api_request(zip_url)
-        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as response:
-            return bytes(response.read())
-
     try:
         zip_data = io.BytesIO(
             retry(
-                _download,
+                lambda: github.download(zip_url, DOWNLOAD_TIMEOUT),
                 retries=5,
                 delay=1.0,
                 backoff=2.0,
-                exceptions=(OSError,),
+                exceptions=(OSError, GitHubTokenRejectedError),
                 should_retry=_is_retryable_download_error,
             )
         )
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, GitHubTokenRejectedError) as e:
         raise DependencyError(
             repo_name=dependency.repo_name,
             repo_link=dependency.repo_link,
