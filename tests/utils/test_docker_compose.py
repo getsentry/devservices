@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from devservices import constants
 from devservices.configs.service_config import load_service_config_from_file
 from devservices.constants import CONFIG_FILE_NAME
 from devservices.constants import DEVSERVICES_DIR_NAME
@@ -271,7 +272,7 @@ def test_install_docker_compose_macos_arm64(
     mock_chmod.assert_called_once_with("tempdir/docker-compose", 0o755)
     mock_shutil_move.assert_called_once_with(
         "tempdir/docker-compose",
-        os.path.expanduser("~/.docker/cli-plugins/docker-compose"),
+        os.path.join(constants.DOCKER_USER_PLUGIN_DIR, "docker-compose"),
     )
     mock_get_docker_compose_version.assert_called_once()
 
@@ -304,7 +305,7 @@ def test_install_docker_compose_linux_x86(
     mock_chmod.assert_called_once_with("tempdir/docker-compose", 0o755)
     mock_shutil_move.assert_called_once_with(
         "tempdir/docker-compose",
-        os.path.expanduser("~/.docker/cli-plugins/docker-compose"),
+        os.path.join(constants.DOCKER_USER_PLUGIN_DIR, "docker-compose"),
     )
     mock_get_docker_compose_version.assert_called_once()
 
