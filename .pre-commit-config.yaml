@@ -16,6 +16,8 @@ repos:
         entry: .venv/bin/mypy
         language: system
         types: [python]
+        # mypy does not support parallel processes that share one cache.
+        require_serial: true
       - id: shellcheck
         name: shellcheck
         entry: .venv/bin/shellcheck
