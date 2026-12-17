@@ -140,12 +140,17 @@ def test_fetch_dependency_client_error_not_retried(tmp_path: Path) -> None:
     mock_urlopen.assert_called_once()
 
 
-def _http_error(code: int, msg: str) -> urllib.error.HTTPError:
+def _http_error(
+    code: int, msg: str, headers: dict[str, str] | None = None
+) -> urllib.error.HTTPError:
+    hdrs = Message()
+    for name, value in (headers or {}).items():
+        hdrs[name] = value
     return urllib.error.HTTPError(
         url="https://api.github.com/repos/getsentry/test-repo/zipball/main",
         code=code,
         msg=msg,
-        hdrs=Message(),
+        hdrs=hdrs,
         fp=None,
     )
 
@@ -205,7 +210,10 @@ def test_fetch_dependency_server_error_exhausts_retries(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(("code", "msg"), [(401, "Unauthorized"), (403, "Forbidden")])
 def test_fetch_dependency_retries_rejected_token_without_it(
+    code: int,
+    msg: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -221,7 +229,7 @@ def test_fetch_dependency_retries_rejected_token_without_it(
     with mock.patch(
         "devservices.utils.dependencies.urllib.request.urlopen",
         side_effect=[
-            _http_error(401, "Unauthorized"),
+            _http_error(code, msg),
             _make_urlopen_response(_make_zip_bytes(BASIC_SERVICE_CONFIG)),
         ],
     ) as mock_urlopen:
@@ -231,7 +239,34 @@ def test_fetch_dependency_retries_rejected_token_without_it(
     assert first_request.has_header("Authorization")
     assert not retry_request.has_header("Authorization")
     assert (Path(dest) / DEVSERVICES_DIR_NAME / CONFIG_FILE_NAME).exists()
-    assert "GitHub rejected the token" in capsys.readouterr().out
+    assert (
+        f"GitHub rejected the token from GITHUB_TOKEN, GH_TOKEN, or `gh auth token` (HTTP {code})"
+        in capsys.readouterr().out
+    )
+
+
+def test_fetch_dependency_token_rate_limit_not_retried_without_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "valid-token")
+    dep = RemoteConfig(
+        repo_name="test-repo",
+        branch="main",
+        repo_link="https://github.com/getsentry/test-repo",
+    )
+    with (
+        mock.patch(
+            "devservices.utils.dependencies.urllib.request.urlopen",
+            side_effect=_http_error(
+                403, "rate limit exceeded", {"X-RateLimit-Remaining": "0"}
+            ),
+        ) as mock_urlopen,
+        pytest.raises(DependencyError) as exc_info,
+    ):
+        _fetch_dependency(dep, str(tmp_path / "dest"))
+
+    mock_urlopen.assert_called_once()
+    assert isinstance(exc_info.value.__cause__, urllib.error.HTTPError)
 
 
 def test_fetch_dependency_reports_rejected_token_when_retry_fails(
@@ -257,6 +292,7 @@ def test_fetch_dependency_reports_rejected_token_when_retry_fails(
 
     assert mock_urlopen.call_count == 2
     assert isinstance(exc_info.value.__cause__, GitHubTokenRejectedError)
+    assert exc_info.value.__cause__.token_status == 401
     assert exc_info.value.__cause__.status == 404
 
 
