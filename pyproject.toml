@@ -82,16 +82,10 @@ error-on-warning = true
 output-format = "concise"
 
 [tool.ruff]
-# Apply excludes to the files prek passes by name, too.
-force-exclude = true
 target-version = "py313"
 preview = false
 fix = false
 unsafe-fixes = false
-
-[tool.ruff.format]
-# Copied unchanged from getsentry/devenv examples/mise/devenv.
-exclude = ["devenv/sync.py"]
 
 [tool.ruff.lint]
 select = [
