@@ -59,14 +59,16 @@ def build_api_request(url: str) -> urllib.request.Request:
 def download(url: str, timeout: float) -> bytes:
     """Download a GitHub API URL, authenticating when possible.
 
-    When GitHub rejects the token with HTTP 401, download once more without it,
-    because the token can be expired while the repository is public.
+    When GitHub rejects the token, download once more without it, because the
+    repository can be public. GitHub answers HTTP 401 for an expired token, and
+    HTTP 403 for a token that the organization blocks, such as one not
+    authorized for its SAML SSO.
     """
     request = build_api_request(url)
     try:
         return _read(request, timeout)
     except urllib.error.HTTPError as e:
-        if e.code != HTTPStatus.UNAUTHORIZED or not request.has_header("Authorization"):
+        if not request.has_header("Authorization") or not _is_token_rejection(e):
             raise
         rejected = e
     try:
@@ -74,9 +76,18 @@ def download(url: str, timeout: float) -> bytes:
             urllib.request.Request(url, headers={"Accept": GITHUB_API_ACCEPT}), timeout
         )
     except urllib.error.HTTPError as e:
-        raise GitHubTokenRejectedError(e.code, e.reason) from rejected
-    _warn_invalid_token()
+        raise GitHubTokenRejectedError(rejected.code, e.code, e.reason) from rejected
+    _warn_invalid_token(rejected.code)
     return data
+
+
+def _is_token_rejection(e: urllib.error.HTTPError) -> bool:
+    if e.code == HTTPStatus.UNAUTHORIZED:
+        return True
+    # A 403 with no requests left is the token's rate limit, not a rejection.
+    return (
+        e.code == HTTPStatus.FORBIDDEN and e.headers.get("X-RateLimit-Remaining") != "0"
+    )
 
 
 def _read(request: urllib.request.Request, timeout: float) -> bytes:
@@ -131,7 +142,7 @@ def _warn_unauthenticated() -> None:
     )
 
 
-def _warn_invalid_token() -> None:
+def _warn_invalid_token(status: int) -> None:
     global _invalid_token_warned
     with _auth_warning_lock:
         if _invalid_token_warned:
@@ -139,7 +150,7 @@ def _warn_invalid_token() -> None:
         _invalid_token_warned = True
     Console().warning(
         "GitHub rejected the token from GITHUB_TOKEN, GH_TOKEN, or `gh auth token` "
-        "(HTTP 401), so devservices downloaded without it. Unauthenticated downloads "
-        "are heavily rate-limited. Fix or unset GITHUB_TOKEN and GH_TOKEN, or run "
-        "`gh auth login`."
+        f"(HTTP {status}), so devservices downloaded without it. Unauthenticated "
+        "downloads are heavily rate-limited. Fix or unset GITHUB_TOKEN and GH_TOKEN, "
+        "or run `gh auth login`. For HTTP 403, authorize the token for getsentry SSO."
     )
