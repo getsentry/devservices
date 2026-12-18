@@ -41,9 +41,11 @@ jobs:
           install_args: uv
           cache: false
       - name: Install dependencies
-        run: uv sync --python ${{ matrix.python-version }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv sync --locked --python "$PYTHON_VERSION"
       - name: Run tests
-        run: uv run pytest -n4 --cov --junitxml=junit.xml -o junit_family=legacy
+        run: uv run --locked pytest -n4 --cov --junitxml=junit.xml -o junit_family=legacy
       - name: Upload results to Codecov
         uses: codecov/codecov-action@e28ff129e5465c2c0dcc6f003fc735cb6ae0c673 # v4.5.0
         with:

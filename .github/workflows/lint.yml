@@ -30,6 +30,6 @@ jobs:
           install_args: uv
           cache: false
       - name: Install dependencies
-        run: uv sync --frozen
+        run: uv sync --locked
       - name: Prek
-        run: .venv/bin/prek run --all-files --show-diff-on-failure
+        run: uv run --locked prek run --all-files --show-diff-on-failure
