@@ -10,8 +10,6 @@ preReleaseCommand: bash scripts/bump-version.sh
 targets:
   - name: github
   - name: pypi
-  - name: sentry-pypi
-    internalPypiRepo: getsentry/pypi
 
 requireNames:
   - /^devservices-.*-py3-none-any\.whl$/
